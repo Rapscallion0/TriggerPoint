@@ -239,6 +239,8 @@ public interface ISecretsVaultService
 public interface IWindowsServiceManager
 {
     IReadOnlyList<WindowsServiceItem> GetServices();
+    bool TryGetCachedServices(out IReadOnlyList<WindowsServiceItem>? services) { services = null; return false; }
+    void InvalidateCache() { }
     WindowsServiceStatus GetServiceStatus(string serviceName);
     Task<ServiceOperationResult> StartServiceAsync(string serviceName, bool runAsAdmin = false, int timeoutSeconds = 30, CancellationToken cancellationToken = default);
     Task<ServiceOperationResult> StopServiceAsync(string serviceName, bool runAsAdmin = false, int timeoutSeconds = 30, CancellationToken cancellationToken = default);

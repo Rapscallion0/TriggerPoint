@@ -11,6 +11,7 @@ using System.Windows.Media.Animation;
 using TriggerPoint.Core.Contracts;
 using TriggerPoint.Core.Models;
 using TriggerPoint.Infrastructure.Win32;
+using TriggerPoint.UI.Services;
 
 namespace TriggerPoint.UI.Views;
 
@@ -66,7 +67,9 @@ public partial class CheatSheetHudView : Window
         }
 
         _activatedTimestamp = DateTime.UtcNow;
+        WindowActivationHelper.ForceForegroundAndFocus(this);
         SearchBox.Focus();
+        Keyboard.Focus(SearchBox);
         _isLoaded = true;
     }
 

@@ -13,6 +13,7 @@ using TriggerPoint.Core.Models;
 using TriggerPoint.Core.Services;
 using TriggerPoint.Infrastructure.Services;
 using TriggerPoint.Infrastructure.Win32;
+using TriggerPoint.UI.Services;
 using System.Windows.Interop;
 
 namespace TriggerPoint.UI.Views;
@@ -104,6 +105,8 @@ public partial class CursorContextMenuView : Window
     private List<TriggerItem> _currentFolderChildren = [];
     private List<CursorMenuItemViewModel> _displayedItems = [];
     private string _filterQuery = string.Empty;
+    private bool _isLoaded;
+    private DateTime _activatedTimestamp = DateTime.MinValue;
 
     public string FilterQuery => _filterQuery;
     public IReadOnlyList<CursorMenuItemViewModel> DisplayedItems => _displayedItems;
@@ -127,6 +130,7 @@ public partial class CursorContextMenuView : Window
         _contextFilterService = contextFilterService;
 
         RenderCurrentFolder();
+        Activated += (_, _) => _activatedTimestamp = DateTime.UtcNow;
         Loaded += CursorContextMenuView_Loaded;
     }
 
@@ -406,15 +410,9 @@ public partial class CursorContextMenuView : Window
     private void CursorContextMenuView_Loaded(object sender, RoutedEventArgs e)
     {
         PositionAtCursor();
-        Activate();
-        Focus();
-
-        try
-        {
-            var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-            NativeMethods.SetForegroundWindow(handle);
-        }
-        catch { }
+        _activatedTimestamp = DateTime.UtcNow;
+        _isLoaded = true;
+        WindowActivationHelper.ForceForegroundAndFocus(this);
 
         if (ItemsListBox.Items.Count > 0)
         {
@@ -790,6 +788,12 @@ public partial class CursorContextMenuView : Window
 
     private void Window_Deactivated(object sender, EventArgs e)
     {
+        if (!_isLoaded) return;
+        // Brief grace period prevents premature closure if a focus bounce occurs during hotkey release.
+        if ((DateTime.UtcNow - _activatedTimestamp).TotalMilliseconds < 250)
+        {
+            return;
+        }
         SafeClose();
     }
 }

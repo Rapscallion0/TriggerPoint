@@ -64,7 +64,7 @@ Name: "{autoprograms}\TriggerPoint\Uninstall TriggerPoint"; Filename: "{uninstal
 Name: "{autodesktop}\TriggerPoint"; Filename: "{app}\TriggerPoint.exe"; IconFilename: "{app}\TriggerPoint.ico"; Tasks: desktopicon
 
 [Registry]
-Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TriggerPoint"; ValueData: """{app}\TriggerPoint.exe"" --autostart --minimized"; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TriggerPoint"; ValueData: """{app}\TriggerPoint.exe"" --autostart --minimized"; Tasks: autostart; Check: ShouldWriteRegistryAutostart; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\*\shell\TriggerPoint"; ValueType: string; ValueData: "Add to TriggerPoint"; Tasks: explorermenu; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\*\shell\TriggerPoint"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\TriggerPoint.exe"""; Tasks: explorermenu; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\*\shell\TriggerPoint\command"; ValueType: string; ValueData: """{app}\TriggerPoint.exe"" --add-action ""%1"""; Tasks: explorermenu; Flags: uninsdeletekey
@@ -258,6 +258,37 @@ begin
   end;
 end;
 
+function HasScheduledTaskAdminStartup(): Boolean;
+var
+  SettingsPath, JsonText: string;
+  AnsiText: AnsiString;
+  ResultCode: Integer;
+begin
+  Result := False;
+  SettingsPath := ExpandConstant('{userappdata}\TriggerPoint\appsettings.json');
+  if FileExists(SettingsPath) and LoadStringFromFile(SettingsPath, AnsiText) then
+  begin
+    JsonText := LowerCase(string(AnsiText));
+    StringChangeEx(JsonText, ' ', '', True);
+    if Pos('"runasadminatstartup":true', JsonText) > 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+
+  if Exec('schtasks.exe', '/Query /TN "TriggerPoint"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    if ResultCode = 0 then
+      Result := True;
+  end;
+end;
+
+function ShouldWriteRegistryAutostart(): Boolean;
+begin
+  Result := not HasScheduledTaskAdminStartup();
+end;
+
 procedure InitializeWizard();
 var
   ModeDesc, ScopeName, RunVal, DesktopLnk: string;
@@ -294,7 +325,8 @@ begin
     // Pre-populate tasks from existing installation state
     if RegQueryStringValue(HKA, 'Software\Microsoft\Windows\CurrentVersion\Run', 'TriggerPoint', RunVal) or
        RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'TriggerPoint', RunVal) or
-       RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Run', 'TriggerPoint', RunVal) then
+       RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Run', 'TriggerPoint', RunVal) or
+       HasScheduledTaskAdminStartup() then
     begin
       WizardSelectTasks('autostart');
     end;

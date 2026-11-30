@@ -292,11 +292,15 @@ public class ContextFilterService : IContextFilterService
     {
         if (item.ContextFilter == null) return true;
 
+        bool hasProcessRules = item.ContextFilter.AllowedProcesses.Count > 0 || item.ContextFilter.ExcludedProcesses.Count > 0;
+        bool hasUrlRules = item.ContextFilter.AllowedUrls.Count > 0 || item.ContextFilter.ExcludedUrls.Count > 0;
+        if (!hasProcessRules && !hasUrlRules)
+        {
+            return true;
+        }
+
         var currentProc = GetForegroundProcessName();
         var hWnd = GetForegroundWindowHandle();
-
-        // Check if item defines URL rules
-        bool hasUrlRules = item.ContextFilter.AllowedUrls.Count > 0 || item.ContextFilter.ExcludedUrls.Count > 0;
 
         if (hasUrlRules)
         {

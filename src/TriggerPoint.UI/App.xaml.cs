@@ -300,6 +300,21 @@ public partial class App : Application
 
         bool isPostUpdate = startupArgs.Any(a => string.Equals(a, "--post-update", StringComparison.OrdinalIgnoreCase));
 
+        // 3. Single-Instance Scope & Early Autostart Duplicate Guard
+        string? scope = pathsService.IsPortable ? SingleInstanceService.ComputeScopeHash(pathsService.BaseDataDirectory) : null;
+        bool hasActionPayload = TryExtractAddActionPath(startupArgs, out _);
+
+        if (!hasActionPayload &&
+            !isPostUpdate &&
+            SingleInstanceService.IsPrimaryInstanceRunning(scope) &&
+            startupArgs.Any(a => string.Equals(a, "--autostart", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase)))
+        {
+            Log.Information("Primary TriggerPoint instance is already running (Scope: {Scope}); exiting duplicate autostart instance.", scope ?? "default");
+            Shutdown();
+            return;
+        }
+
         // Self-elevation via Task Scheduler if RunAsAdminAtStartup is configured and currently running un-elevated
 #if !DEBUG
         if (appSettings.RunAsAdminAtStartup && 
@@ -326,9 +341,26 @@ public partial class App : Application
                         proc.WaitForExit(1500);
                         if (proc.ExitCode == 0)
                         {
-                            Log.Information("Delegated execution to elevated Task Scheduler instance 'TriggerPoint'. Exiting un-elevated process.");
-                            Shutdown();
-                            return;
+                            // Wait up to 2.5s to confirm the elevated Task Scheduler instance actually launched and acquired the mutex.
+                            bool elevatedStarted = false;
+                            for (int i = 0; i < 25; i++)
+                            {
+                                if (SingleInstanceService.IsPrimaryInstanceRunning(scope))
+                                {
+                                    elevatedStarted = true;
+                                    break;
+                                }
+                                await Task.Delay(100);
+                            }
+
+                            if (elevatedStarted)
+                            {
+                                Log.Information("Delegated execution to elevated Task Scheduler instance 'TriggerPoint'. Exiting un-elevated process.");
+                                Shutdown();
+                                return;
+                            }
+
+                            Log.Warning("Elevated Task Scheduler instance 'TriggerPoint' did not acquire single-instance mutex within 2.5s; continuing in standard user mode.");
                         }
                     }
                 }
@@ -340,8 +372,6 @@ public partial class App : Application
         }
 #endif
 
-        // 3. Single-Instance Enforcement
-        string? scope = pathsService.IsPortable ? SingleInstanceService.ComputeScopeHash(pathsService.BaseDataDirectory) : null;
         _singleInstanceService = new SingleInstanceService(scope);
         if (!_singleInstanceService.TryAcquire())
         {
@@ -638,12 +668,37 @@ public partial class App : Application
             }, System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
-        // 10. Defer background maintenance (recycle bin purge & shortcut health check) by 3 seconds for instant cold startup
+        // 10. Defer background warm-up & maintenance (icons, services, startup reconciliation, BAML pre-warm, recycle bin purge)
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(3000);
+                await Task.Delay(1500);
+
+                // Reconcile Windows Startup Task Scheduler XML & remove duplicate Run keys if running elevated in Release
+                StartupRegistrationService.ReconcileStartupIfNeeded(appSettings, pathsService.IsPortable);
+
+                // Pre-warm shell action icons, Windows services cache, and browser list off the UI thread
+                Win32IconService.PrewarmIcons(items);
+                _serviceProvider?.GetService<IWindowsServiceManager>()?.GetServices();
+                browserDetectionService.GetInstalledBrowsers();
+
+                // Warm up WPF BAML & control templates for instant first-use popup display without showing any window
+                _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+                {
+                    try
+                    {
+                        if (_executor != null)
+                        {
+                            _ = new CursorContextMenuView([], _executor);
+                            var svcMgr = _serviceProvider?.GetService<IWindowsServiceManager>();
+                            _ = new CommandPaletteView([], _executor, _repository, null, null, IntPtr.Zero, svcMgr, _clipboardHistoryService, CommandPaletteFilterType.All);
+                        }
+                    }
+                    catch { }
+                }));
+
+                await Task.Delay(1500);
                 await _repository.PurgeRecycleBinAsync(appSettings.RecycleBinRetentionDays);
 
                 if (appSettings.ValidateShortcutsOnStartup)
@@ -869,31 +924,44 @@ public partial class App : Application
         });
     }
 
-    public void OpenCursorMenu(TriggerItem triggerItem, IntPtr targetHwnd = default)
+    public async void OpenCursorMenu(TriggerItem triggerItem, IntPtr targetHwnd = default)
     {
         if (_repository == null || _executor == null) return;
 
-        _ = Task.Run(async () =>
+        try
         {
-            var allItems = await _repository.LoadAsync();
+            var allItems = _cachedItems.Count > 0
+                ? _cachedItems
+                : await _repository.LoadAsync();
+            if (_cachedItems.Count == 0 && allItems.Count > 0)
+            {
+                _cachedItems = allItems;
+            }
 
-            await Dispatcher.InvokeAsync(() =>
+            void ShowMenuOnUi()
             {
                 var filterService = _serviceProvider?.GetService<IContextFilterService>();
                 var menu = new CursorContextMenuView(allItems, _executor, triggerItem, targetHwnd, filterService);
                 menu.Show();
-                menu.Activate();
-                try
-                {
-                    var handle = new System.Windows.Interop.WindowInteropHelper(menu).Handle;
-                    NativeMethods.SetForegroundWindow(handle);
-                }
-                catch { }
-            });
-        });
+                WindowActivationHelper.ForceForegroundAndFocus(menu);
+            }
+
+            if (Dispatcher.CheckAccess())
+            {
+                ShowMenuOnUi();
+            }
+            else
+            {
+                Dispatcher.Invoke(ShowMenuOnUi);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to open CursorContextMenuView.");
+        }
     }
 
-    private void OpenCommandPalette(TriggerItem? triggerItem = null, IntPtr targetHwnd = default, CommandPaletteFilterType initialFilter = CommandPaletteFilterType.All)
+    private async void OpenCommandPalette(TriggerItem? triggerItem = null, IntPtr targetHwnd = default, CommandPaletteFilterType initialFilter = CommandPaletteFilterType.All)
     {
         if (_repository == null || _executor == null)
         {
@@ -901,147 +969,155 @@ public partial class App : Application
             return;
         }
 
-        _ = Task.Run(async () =>
+        try
         {
-            try
+            var allItems = _cachedItems.Count > 0
+                ? _cachedItems
+                : await _repository.LoadAsync();
+            if (_cachedItems.Count == 0 && allItems.Count > 0)
             {
-                var allItems = await _repository.LoadAsync();
-                Guid? scopeId = null;
-                string? scopeName = null;
+                _cachedItems = allItems;
+            }
 
-                if (triggerItem != null && triggerItem.ActionType == ActionType.Folder)
+            Guid? scopeId = null;
+            string? scopeName = null;
+
+            if (triggerItem != null && triggerItem.ActionType == ActionType.Folder)
+            {
+                scopeId = triggerItem.Id;
+                scopeName = triggerItem.Name;
+            }
+
+            void ShowPaletteOnUi()
+            {
+                try
                 {
-                    scopeId = triggerItem.Id;
-                    scopeName = triggerItem.Name;
+                    var existingPalette = Windows.OfType<CommandPaletteView>().FirstOrDefault();
+                    if (existingPalette != null && existingPalette.IsLoaded)
+                    {
+                        existingPalette.SwitchToFilter(initialFilter);
+                        WindowActivationHelper.ForceForegroundAndFocus(existingPalette);
+                        return;
+                    }
+
+                    PaletteItemViewModel.DefaultAbbreviationCaseSensitive = _cachedSettings?.AbbreviationCaseSensitive ?? true;
+                    var serviceManager = _serviceProvider?.GetService<IWindowsServiceManager>();
+                    var palette = new CommandPaletteView(allItems, _executor, _repository, scopeId, scopeName, targetHwnd, serviceManager, _clipboardHistoryService, initialFilter);
+                    palette.Show();
+                    WindowActivationHelper.ForceForegroundAndFocus(palette);
                 }
-
-                await Dispatcher.InvokeAsync(() =>
+                catch (Exception ex)
                 {
-                    try
-                    {
-                        var existingPalette = Windows.OfType<CommandPaletteView>().FirstOrDefault();
-                        if (existingPalette != null && existingPalette.IsLoaded)
-                        {
-                            existingPalette.SwitchToFilter(initialFilter);
-                            existingPalette.Activate();
-                            try
-                            {
-                                var h = new System.Windows.Interop.WindowInteropHelper(existingPalette).Handle;
-                                NativeMethods.SetForegroundWindow(h);
-                            }
-                            catch { }
-                            return;
-                        }
+                    Log.Error(ex, "Failed to instantiate or show CommandPaletteView on Dispatcher.");
+                }
+            }
 
-                        PaletteItemViewModel.DefaultAbbreviationCaseSensitive = _cachedSettings?.AbbreviationCaseSensitive ?? true;
-                        var serviceManager = _serviceProvider?.GetService<IWindowsServiceManager>();
-                        var palette = new CommandPaletteView(allItems, _executor, _repository, scopeId, scopeName, targetHwnd, serviceManager, _clipboardHistoryService, initialFilter);
-                        palette.Show();
-                        palette.Activate();
-                        try
-                        {
-                            var handle = new System.Windows.Interop.WindowInteropHelper(palette).Handle;
-                            NativeMethods.SetForegroundWindow(handle);
-                        }
-                        catch { }
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Error(ex, "Failed to instantiate or show CommandPaletteView on Dispatcher.");
-                    }
-                });
-            }
-            catch (Exception ex)
+            if (Dispatcher.CheckAccess())
             {
-                Log.Error(ex, "Failed to prepare Command Palette items in background task.");
+                ShowPaletteOnUi();
             }
-        });
+            else
+            {
+                Dispatcher.Invoke(ShowPaletteOnUi);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to prepare Command Palette items.");
+        }
     }
 
-    private void OpenCheatSheetHud(IntPtr targetHwnd = default)
+    private async void OpenCheatSheetHud(IntPtr targetHwnd = default)
     {
         if (_repository == null || _executor == null) return;
 
-        _ = Task.Run(async () =>
+        try
         {
-            try
+            var settings = _cachedSettings ?? await _repository.LoadSettingsAsync();
+            var items = _cachedItems.Count > 0
+                ? _cachedItems
+                : await _repository.LoadAsync();
+            if (_cachedItems.Count == 0 && items.Count > 0)
             {
-                var settings = await _repository.LoadSettingsAsync();
-                var items = await _repository.LoadAsync();
-                var allItems = new List<TriggerItem>(items);
-                allItems.AddRange(CreateVirtualApplicationItems(settings));
+                _cachedItems = items;
+            }
 
-                var filterService = _serviceProvider?.GetService<IContextFilterService>();
-                string? activeProcName = filterService?.GetForegroundProcessName();
+            var allItems = new List<TriggerItem>(items);
+            allItems.AddRange(CreateVirtualApplicationItems(settings));
 
-                await Dispatcher.InvokeAsync(() =>
+            var filterService = _serviceProvider?.GetService<IContextFilterService>();
+            string? activeProcName = filterService?.GetForegroundProcessName();
+
+            void ShowHudOnUi()
+            {
+                try
                 {
-                    try
-                    {
-                        var hud = new CheatSheetHudView(
-                            allItems,
-                            settings,
-                            activeProcName,
-                            onExecute: async targetItem =>
-                            {
-                                if (targetItem.Id == OpenSettingsActionId)
-                                {
-                                    ShowSettingsWindow();
-                                }
-                                else if (targetItem.Id == CommandPaletteActionId)
-                                {
-                                    OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.All);
-                                }
-                                else if (targetItem.Id == CommandPaletteAppActionId)
-                                {
-                                    OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.App);
-                                }
-                                else if (targetItem.Id == CommandPaletteSnippetActionId)
-                                {
-                                    OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.Snippet);
-                                }
-                                else if (targetItem.Id == CommandPaletteWorkflowActionId)
-                                {
-                                    OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.Workflow);
-                                }
-                                else if (targetItem.Id == CommandPaletteFolderActionId)
-                                {
-                                    OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.Folder);
-                                }
-                                else if (targetItem.Id == CommandPaletteServiceActionId)
-                                {
-                                    OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.Service);
-                                }
-                                else if (targetItem.Id == ClipboardHistoryActionId)
-                                {
-                                    OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.Clipboard);
-                                }
-                                else if (_executor != null)
-                                {
-                                    await _executor.ExecuteAsync(targetItem, ExecutionOverride.Standard, targetHwnd);
-                                }
-                            });
-
-                        hud.Show();
-                        hud.Activate();
-                        try
+                    var hud = new CheatSheetHudView(
+                        allItems,
+                        settings,
+                        activeProcName,
+                        onExecute: async targetItem =>
                         {
-                            var handle = new System.Windows.Interop.WindowInteropHelper(hud).Handle;
-                            NativeMethods.SetForegroundWindow(handle);
-                        }
-                        catch { }
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Error(ex, "Failed to instantiate or show CheatSheetHudView.");
-                    }
-                });
+                            if (targetItem.Id == OpenSettingsActionId)
+                            {
+                                ShowSettingsWindow();
+                            }
+                            else if (targetItem.Id == CommandPaletteActionId)
+                            {
+                                OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.All);
+                            }
+                            else if (targetItem.Id == CommandPaletteAppActionId)
+                            {
+                                OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.App);
+                            }
+                            else if (targetItem.Id == CommandPaletteSnippetActionId)
+                            {
+                                OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.Snippet);
+                            }
+                            else if (targetItem.Id == CommandPaletteWorkflowActionId)
+                            {
+                                OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.Workflow);
+                            }
+                            else if (targetItem.Id == CommandPaletteFolderActionId)
+                            {
+                                OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.Folder);
+                            }
+                            else if (targetItem.Id == CommandPaletteServiceActionId)
+                            {
+                                OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.Service);
+                            }
+                            else if (targetItem.Id == ClipboardHistoryActionId)
+                            {
+                                OpenCommandPalette(targetHwnd: targetHwnd, initialFilter: CommandPaletteFilterType.Clipboard);
+                            }
+                            else if (_executor != null)
+                            {
+                                await _executor.ExecuteAsync(targetItem, ExecutionOverride.Standard, targetHwnd);
+                            }
+                        });
+
+                    hud.Show();
+                    WindowActivationHelper.ForceForegroundAndFocus(hud);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex, "Failed to instantiate or show CheatSheetHudView.");
+                }
             }
-            catch (Exception ex)
+
+            if (Dispatcher.CheckAccess())
             {
-                Log.Error(ex, "Failed to prepare Cheat Sheet HUD in background task.");
+                ShowHudOnUi();
             }
-        });
+            else
+            {
+                Dispatcher.Invoke(ShowHudOnUi);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to prepare Cheat Sheet HUD.");
+        }
     }
 
     private void ShowChordHud(ShortcutBinding leader, IReadOnlyList<TriggerItem> candidates)

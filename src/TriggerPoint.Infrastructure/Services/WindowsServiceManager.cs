@@ -15,6 +15,10 @@ namespace TriggerPoint.Infrastructure.Services;
 public class WindowsServiceManager : IWindowsServiceManager
 {
     private readonly ILogger _logger = Log.ForContext<WindowsServiceManager>();
+    private readonly object _cacheLock = new();
+    private IReadOnlyList<WindowsServiceItem>? _cachedServices;
+    private DateTime _cacheTimestampUtc = DateTime.MinValue;
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(30);
 
     public static bool IsRunningElevated()
     {
@@ -30,8 +34,34 @@ public class WindowsServiceManager : IWindowsServiceManager
         }
     }
 
+    public bool TryGetCachedServices(out IReadOnlyList<WindowsServiceItem>? services)
+    {
+        lock (_cacheLock)
+        {
+            services = _cachedServices;
+            return services != null;
+        }
+    }
+
+    public void InvalidateCache()
+    {
+        lock (_cacheLock)
+        {
+            _cachedServices = null;
+            _cacheTimestampUtc = DateTime.MinValue;
+        }
+    }
+
     public IReadOnlyList<WindowsServiceItem> GetServices()
     {
+        lock (_cacheLock)
+        {
+            if (_cachedServices != null && DateTime.UtcNow - _cacheTimestampUtc < CacheTtl)
+            {
+                return _cachedServices;
+            }
+        }
+
         var result = new List<WindowsServiceItem>();
         try
         {
@@ -40,15 +70,10 @@ public class WindowsServiceManager : IWindowsServiceManager
             {
                 using (sc)
                 {
-                    string startType = "Automatic";
-                    bool canStop = true;
+                    string startType = ReadStartTypeFromRegistry(sc.ServiceName);
+                    bool canStop = sc.Status == ServiceControllerStatus.Running;
                     bool canPause = false;
                     bool canShutdown = false;
-
-                    try { startType = sc.StartType.ToString(); } catch { }
-                    try { canStop = sc.CanStop; } catch { }
-                    try { canPause = sc.CanPauseAndContinue; } catch { }
-                    try { canShutdown = sc.CanShutdown; } catch { }
 
                     result.Add(new WindowsServiceItem
                     {
@@ -68,7 +93,35 @@ public class WindowsServiceManager : IWindowsServiceManager
             _logger.Error(ex, "Failed to enumerate Windows services.");
         }
 
-        return result.OrderBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+        var ordered = result.OrderBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+        lock (_cacheLock)
+        {
+            _cachedServices = ordered;
+            _cacheTimestampUtc = DateTime.UtcNow;
+        }
+        return ordered;
+    }
+
+    private static string ReadStartTypeFromRegistry(string serviceName)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{serviceName}", false);
+            if (key?.GetValue("Start") is int startVal)
+            {
+                return startVal switch
+                {
+                    0 => "Boot",
+                    1 => "System",
+                    2 => "Automatic",
+                    3 => "Manual",
+                    4 => "Disabled",
+                    _ => "Automatic"
+                };
+            }
+        }
+        catch { }
+        return "Automatic";
     }
 
     public WindowsServiceStatus GetServiceStatus(string serviceName)
@@ -99,6 +152,7 @@ public class WindowsServiceManager : IWindowsServiceManager
 
                 sc.Start();
                 await WaitForStatusWithCancellationAsync(sc, ServiceControllerStatus.Running, TimeSpan.FromSeconds(timeout), cancellationToken);
+                InvalidateCache();
                 return new ServiceOperationResult(true, $"Service '{serviceName}' started successfully.", (WindowsServiceStatus)(int)sc.Status);
             }
             catch (OperationCanceledException)
@@ -142,6 +196,7 @@ public class WindowsServiceManager : IWindowsServiceManager
 
                 sc.Stop();
                 await WaitForStatusWithCancellationAsync(sc, ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(timeout), cancellationToken);
+                InvalidateCache();
                 return new ServiceOperationResult(true, $"Service '{serviceName}' stopped successfully.", (WindowsServiceStatus)(int)sc.Status);
             }
             catch (OperationCanceledException)
@@ -181,6 +236,7 @@ public class WindowsServiceManager : IWindowsServiceManager
 
                 sc.Start();
                 await WaitForStatusWithCancellationAsync(sc, ServiceControllerStatus.Running, TimeSpan.FromSeconds(timeout), cancellationToken);
+                InvalidateCache();
                 return new ServiceOperationResult(true, $"Service '{serviceName}' restarted successfully.", (WindowsServiceStatus)(int)sc.Status);
             }
             catch (OperationCanceledException)
@@ -301,6 +357,7 @@ public class WindowsServiceManager : IWindowsServiceManager
                 ? $"Service '{serviceName}' {operation} completed successfully."
                 : $"Service '{serviceName}' {operation} finished with exit code {proc.ExitCode}.";
 
+            InvalidateCache();
             return new ServiceOperationResult(success, msg, newStatus);
         }
         catch (OperationCanceledException)

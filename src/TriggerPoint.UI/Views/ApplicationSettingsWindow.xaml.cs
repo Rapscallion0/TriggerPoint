@@ -22,8 +22,6 @@ namespace TriggerPoint.UI.Views;
 public partial class ApplicationSettingsWindow : Window
 {
     private static readonly ILogger Logger = Log.ForContext<ApplicationSettingsWindow>();
-    private const string StartupRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string AppRegistryValueName = "TriggerPoint";
 
     private readonly IConfigRepository _repository;
     private readonly ILogManagerService _logManagerService;
@@ -1358,116 +1356,12 @@ public partial class ApplicationSettingsWindow : Window
 
     private static bool IsRunAtStartupConfigured()
     {
-        try
-        {
-            using var hkcuKey = Registry.CurrentUser.OpenSubKey(StartupRegistryKey, false);
-            var valHkcu = hkcuKey?.GetValue(AppRegistryValueName) as string;
-            if (!string.IsNullOrWhiteSpace(valHkcu)) return true;
-
-            using var hklmKey = Registry.LocalMachine.OpenSubKey(StartupRegistryKey, false);
-            var valHklm = hklmKey?.GetValue(AppRegistryValueName) as string;
-            return !string.IsNullOrWhiteSpace(valHklm);
-        }
-        catch
-        {
-            return false;
-        }
+        return StartupRegistrationService.IsRunAtStartupConfigured();
     }
 
     private static void SetRunAtStartup(bool enable, bool runAsAdmin, bool startMinimized)
     {
-        try
-        {
-            var exePath = Environment.ProcessPath;
-            string args = " --autostart" + (startMinimized ? " --minimized" : "");
-
-            if (enable && runAsAdmin)
-            {
-                if (!string.IsNullOrWhiteSpace(exePath))
-                {
-                    ConfigureTaskSchedulerStartup(true, exePath, args);
-                }
-
-                // Delete standard current user Run key to avoid duplicate startup
-                using var key = Registry.CurrentUser.OpenSubKey(StartupRegistryKey, true);
-                key?.DeleteValue(AppRegistryValueName, false);
-            }
-            else
-            {
-                ConfigureTaskSchedulerStartup(false, exePath ?? string.Empty, args);
-
-                using var key = Registry.CurrentUser.OpenSubKey(StartupRegistryKey, true);
-                if (key != null)
-                {
-                    if (enable)
-                    {
-                        if (!string.IsNullOrWhiteSpace(exePath))
-                        {
-                            key.SetValue(AppRegistryValueName, $"\"{exePath}\"{args}");
-                        }
-                    }
-                    else
-                    {
-                        key.DeleteValue(AppRegistryValueName, false);
-                    }
-                }
-            }
-
-            // Also clean duplicate/unwanted entry in HKLM if present and writable
-            try
-            {
-                using var hklmKey = Registry.LocalMachine.OpenSubKey(StartupRegistryKey, true);
-                hklmKey?.DeleteValue(AppRegistryValueName, false);
-            }
-            catch { /* Ignore HKLM write failure if non-elevated */ }
-        }
-        catch (Exception ex)
-        {
-            Logger.Warning(ex, "Failed to update Windows startup configuration.");
-        }
-    }
-
-    private static void ConfigureTaskSchedulerStartup(bool enable, string exePath, string args)
-    {
-        try
-        {
-            if (enable)
-            {
-                string cmdArgs = $"/Create /TN \"TriggerPoint\" /TR \"\\\"{exePath}\\\"{args}\" /SC ONLOGON /RL HIGHEST /F";
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "schtasks.exe",
-                    Arguments = cmdArgs,
-                    CreateNoWindow = true,
-                    UseShellExecute = false
-                };
-
-                if (!TriggerPoint.Infrastructure.Services.WindowsServiceManager.IsRunningElevated())
-                {
-                    psi.UseShellExecute = true;
-                    psi.Verb = "runas";
-                }
-
-                using var proc = Process.Start(psi);
-                proc?.WaitForExit(3000);
-            }
-            else
-            {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "schtasks.exe",
-                    Arguments = "/Delete /TN \"TriggerPoint\" /F",
-                    CreateNoWindow = true,
-                    UseShellExecute = false
-                };
-                using var proc = Process.Start(psi);
-                proc?.WaitForExit(3000);
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.Warning(ex, "Failed to configure Task Scheduler startup for TriggerPoint.");
-        }
+        StartupRegistrationService.ConfigureStartup(enable, runAsAdmin, startMinimized);
     }
 
     private void PopulateUpdateSettingsUI()

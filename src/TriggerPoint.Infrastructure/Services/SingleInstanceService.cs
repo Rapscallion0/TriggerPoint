@@ -44,6 +44,28 @@ public class SingleInstanceService : IDisposable
         return Convert.ToHexString(hash)[..8];
     }
 
+    public static bool IsPrimaryInstanceRunning(string? instanceScope = null)
+    {
+        var mutexName = string.IsNullOrWhiteSpace(instanceScope)
+            ? DefaultMutexName
+            : $@"Global\TriggerPoint_Portable_{instanceScope.Trim()}";
+
+        try
+        {
+            if (Mutex.TryOpenExisting(mutexName, out var existing))
+            {
+                existing.Dispose();
+                return true;
+            }
+        }
+        catch
+        {
+            // Fall back to standard TryAcquire semantics if ACL denies OpenExisting
+        }
+
+        return false;
+    }
+
     public bool TryAcquire()
     {
         try

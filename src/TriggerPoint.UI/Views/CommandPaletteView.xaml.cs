@@ -19,6 +19,7 @@ using TriggerPoint.Core.Models;
 using TriggerPoint.Core.Services;
 using TriggerPoint.Infrastructure.Services;
 using TriggerPoint.Infrastructure.Win32;
+using TriggerPoint.UI.Services;
 using TriggerPoint.UI.Theme;
 using ModifierKeys = System.Windows.Input.ModifierKeys;
 
@@ -597,22 +598,10 @@ public class PaletteItemViewModel
         {
             ServiceActionStatus = serviceActionStatus;
         }
-        else if (item?.ActionType == ActionType.Service && !string.IsNullOrWhiteSpace(item?.Payload?.ServiceName))
-        {
-            try
-            {
-                using var sc = new System.ServiceProcess.ServiceController(item.Payload.ServiceName);
-                ServiceActionStatus = (WindowsServiceStatus)(int)sc.Status;
-            }
-            catch
-            {
-                ServiceActionStatus = WindowsServiceStatus.Unknown;
-            }
-        }
         IsSectionHeader = false;
         SectionHeaderText = string.Empty;
         HeaderBorderThickness = new Thickness(0);
-        AppIconSource = Win32IconService.GetActionIcon(item);
+        AppIconSource = IsSystemAction ? null : Win32IconService.GetActionIcon(item);
         HighlightedNameSegments = BuildHighlightedSegments(item?.Name ?? string.Empty, matchResult?.MatchedIndices);
     }
 
@@ -840,6 +829,8 @@ public partial class CommandPaletteView : Window
     private CommandPaletteSortMode _currentSortMode = CommandPaletteSortMode.Smart;
     private readonly DispatcherTimer _feedbackTimer;
     private bool _isLoaded;
+    private DateTime _activatedTimestamp = DateTime.MinValue;
+    private bool _isLoadingServices;
     private bool _isPinned;
     private bool _enableUiAnimations;
     private bool _isChildDialogOpen;
@@ -1017,15 +1008,13 @@ public partial class CommandPaletteView : Window
             }
         }
 
+        Activated += (s, e) => _activatedTimestamp = DateTime.UtcNow;
+
         Loaded += (s, e) =>
         {
             _isLoaded = true;
-            try
-            {
-                var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-                NativeMethods.SetForegroundWindow(handle);
-            }
-            catch { }
+            _activatedTimestamp = DateTime.UtcNow;
+            WindowActivationHelper.ForceForegroundAndFocus(this);
 
             if (_enableUiAnimations)
             {
@@ -1049,7 +1038,19 @@ public partial class CommandPaletteView : Window
 
     private PaletteItemViewModel CreateActionViewModel(TriggerItem item, FuzzyMatchResult? matchResult, string? parentPath = null)
     {
-        var vm = new PaletteItemViewModel(item, matchResult, parentPath, null, _showSnippetKeywords);
+        WindowsServiceStatus? resolvedServiceStatus = null;
+        if (item.ActionType == ActionType.Service && !string.IsNullOrWhiteSpace(item.Payload?.ServiceName))
+        {
+            if (_cachedServices == null && _serviceManager != null)
+            {
+                _serviceManager.TryGetCachedServices(out _cachedServices);
+            }
+            resolvedServiceStatus = _cachedServices?
+                .FirstOrDefault(s => string.Equals(s.ServiceName, item.Payload.ServiceName, StringComparison.OrdinalIgnoreCase))?
+                .Status;
+        }
+
+        var vm = new PaletteItemViewModel(item, matchResult, parentPath, resolvedServiceStatus, _showSnippetKeywords);
         if (item.ActionType == ActionType.Service)
         {
             string svcKey = !string.IsNullOrWhiteSpace(item.Payload?.ServiceName)
@@ -2318,6 +2319,42 @@ public partial class CommandPaletteView : Window
         }
     }
 
+    private void TriggerBackgroundServicePreload(int dedicatedServiceCount)
+    {
+        if (_isLoadingServices || _serviceManager == null) return;
+        _isLoadingServices = true;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                return _serviceManager.GetServices();
+            }
+            catch
+            {
+                return Array.Empty<WindowsServiceItem>();
+            }
+        }).ContinueWith(t =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                _isLoadingServices = false;
+                _cachedServices = t.Result;
+                if (FilterCountService != null)
+                {
+                    int totalServices = _cachedServices.Count + dedicatedServiceCount;
+                    FilterCountService.Text = FormatPillCount("Services", totalServices);
+                }
+
+                if (_activeFilter == CommandPaletteFilterType.Service ||
+                    (_includeServicesInAll && !string.IsNullOrWhiteSpace(SearchTextBox.Text)))
+                {
+                    FilterResults(preserveSelection: true);
+                }
+            });
+        }, TaskScheduler.Default);
+    }
+
     internal static string FormatPillCount(string label, int count)
     {
         string countStr = count >= 1000 ? "999+" : count.ToString();
@@ -2341,9 +2378,23 @@ public partial class CommandPaletteView : Window
         FilterCountFolder.Text = FormatPillCount("Folders", folderCount);
         if (FilterCountService != null)
         {
-            _cachedServices ??= _serviceManager?.GetServices();
-            int totalServices = (_cachedServices?.Count ?? 0) + dedicatedServiceCount;
-            FilterCountService.Text = FormatPillCount("Services", totalServices);
+            if (_cachedServices == null && _serviceManager != null)
+            {
+                _serviceManager.TryGetCachedServices(out _cachedServices);
+            }
+
+            if (_cachedServices != null)
+            {
+                int totalServices = _cachedServices.Count + dedicatedServiceCount;
+                FilterCountService.Text = FormatPillCount("Services", totalServices);
+            }
+            else
+            {
+                FilterCountService.Text = dedicatedServiceCount > 0
+                    ? FormatPillCount("Services", dedicatedServiceCount)
+                    : "Services";
+                TriggerBackgroundServicePreload(dedicatedServiceCount);
+            }
         }
         if (FilterCountClipboard != null)
         {
@@ -4511,6 +4562,7 @@ public partial class CommandPaletteView : Window
             {
                 _pendingServiceOperations.Remove(service.ServiceName);
                 service.Status = res.NewStatus;
+                _serviceManager?.InvalidateCache();
                 _cachedServices = null;
                 UpdatePendingServiceRowInResults(service.ServiceName, null);
                 UpdateServicePreviewStrip(service);
@@ -4534,6 +4586,7 @@ public partial class CommandPaletteView : Window
             {
                 _pendingServiceOperations.Remove(service.ServiceName);
                 service.Status = res.NewStatus;
+                _serviceManager?.InvalidateCache();
                 _cachedServices = null;
                 UpdatePendingServiceRowInResults(service.ServiceName, null);
                 UpdateServicePreviewStrip(service);
@@ -4557,6 +4610,7 @@ public partial class CommandPaletteView : Window
             {
                 _pendingServiceOperations.Remove(service.ServiceName);
                 service.Status = res.NewStatus;
+                _serviceManager?.InvalidateCache();
                 _cachedServices = null;
                 UpdatePendingServiceRowInResults(service.ServiceName, null);
                 UpdateServicePreviewStrip(service);
@@ -4606,6 +4660,7 @@ public partial class CommandPaletteView : Window
             _isChildDialogOpen = true;
             var dialog = new ServicePropertiesDialog(service, _serviceManager, this);
             dialog.ShowDialog();
+            _serviceManager?.InvalidateCache();
             _cachedServices = null;
             FilterResults(preserveServiceName: service.ServiceName);
         }
@@ -4762,6 +4817,7 @@ public partial class CommandPaletteView : Window
         SetFilterPillCtrlHintsVisibility(Visibility.Collapsed);
         if (!_isLoaded) return;
         if (_isPinned || _isChildDialogOpen || _pendingServiceOperations.Count > 0) return;
+        if ((DateTime.UtcNow - _activatedTimestamp).TotalMilliseconds < 200) return;
         SafeClose();
     }
 

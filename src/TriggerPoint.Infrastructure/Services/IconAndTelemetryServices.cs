@@ -49,6 +49,23 @@ public class Win32IconService : IIconService
         return ResolveTargetExecutable(extracted);
     }
 
+    public static void PrewarmIcons(IEnumerable<TriggerItem>? items)
+    {
+        if (items == null) return;
+
+        foreach (var item in items)
+        {
+            if (item == null || !item.IsEnabled || item.ActionType != ActionType.Shell)
+                continue;
+
+            try
+            {
+                GetActionIcon(item);
+            }
+            catch { }
+        }
+    }
+
     public static ImageSource? GetActionIcon(TriggerItem? item)
     {
         if (item == null || item.ActionType != ActionType.Shell) return null;
@@ -69,9 +86,37 @@ public class Win32IconService : IIconService
         return null;
     }
 
+    public static bool ShouldSkipIconResolution(string? command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return true;
+
+        var trimmed = command.Trim();
+        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("ftp://", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Unquoted multi-word descriptive labels (e.g. virtual system commands) without a rooted path or file extension
+        if (!trimmed.StartsWith("\"") && trimmed.Contains(' '))
+        {
+            var firstToken = trimmed.Substring(0, trimmed.IndexOf(' '));
+            if (!Path.IsPathRooted(firstToken) && !Path.HasExtension(firstToken))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static ImageSource? GetIconFromCommand(string command)
     {
-        if (string.IsNullOrWhiteSpace(command)) return null;
+        if (ShouldSkipIconResolution(command)) return null;
 
         return _imageSourceCache.GetOrAdd(command, cmd =>
         {
@@ -83,31 +128,31 @@ public class Win32IconService : IIconService
 
     public static ImageSource? GetIconFromPath(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path)) return null;
+        if (ShouldSkipIconResolution(path)) return null;
 
-        var resolved = ResolveTargetExecutable(path);
-        if (resolved == null)
+        return _imageSourceCache.GetOrAdd(path!, rawPath =>
         {
-            var expanded = Environment.ExpandEnvironmentVariables(path.Trim());
-            if (!File.Exists(expanded) && !Directory.Exists(expanded))
+            var resolved = ResolveTargetExecutable(rawPath);
+            if (resolved == null)
             {
-                return null;
+                var expanded = Environment.ExpandEnvironmentVariables(rawPath.Trim());
+                if (!File.Exists(expanded) && !Directory.Exists(expanded))
+                {
+                    return null;
+                }
+                resolved = expanded;
             }
-            resolved = expanded;
-        }
 
-        return _imageSourceCache.GetOrAdd(resolved, p =>
-        {
             try
             {
-                if (File.Exists(p))
+                if (File.Exists(resolved))
                 {
-                    var ext = Path.GetExtension(p).ToLowerInvariant();
+                    var ext = Path.GetExtension(resolved).ToLowerInvariant();
                     if (ext is ".png" or ".jpg" or ".jpeg")
                     {
                         var bi = new BitmapImage();
                         bi.BeginInit();
-                        bi.UriSource = new Uri(p, UriKind.Absolute);
+                        bi.UriSource = new Uri(resolved, UriKind.Absolute);
                         bi.DecodePixelWidth = 48;
                         bi.CacheOption = BitmapCacheOption.OnLoad;
                         bi.EndInit();
@@ -116,7 +161,7 @@ public class Win32IconService : IIconService
                     }
                 }
 
-                return ExtractAssociatedIcon(p);
+                return ExtractAssociatedIcon(resolved);
             }
             catch
             {
