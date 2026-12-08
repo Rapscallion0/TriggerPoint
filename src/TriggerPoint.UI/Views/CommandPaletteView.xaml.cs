@@ -96,6 +96,15 @@ public class PaletteItemViewModel
     public bool IsClipboardItem { get; init; }
     public ClipboardHistoryItem? ClipboardItem { get; init; }
     public Visibility PinBadgeVisibility => (IsClipboardItem && ClipboardItem?.IsPinned == true) ? Visibility.Visible : Visibility.Collapsed;
+    public bool CanFavorite => !IsSectionHeader && ((IsServiceItem && ServiceItem != null) || (IsClipboardItem && ClipboardItem != null));
+    public bool IsFavorite => (IsClipboardItem && ClipboardItem?.IsPinned == true) || (IsServiceItem && ServiceItem?.IsFavorite == true);
+    public Visibility FavoriteButtonVisibility => CanFavorite ? Visibility.Visible : Visibility.Collapsed;
+    public string FavoriteIconText => IsFavorite ? "★" : "☆";
+    public string FavoriteTooltip => IsFavorite ? "Remove from Favorites (Ctrl+F)" : "Add to Favorites (Ctrl+F)";
+    public bool HasListeningPorts => IsServiceItem && ServiceItem?.HasListeningPorts == true;
+    public Visibility ListeningPortsVisibility => HasListeningPorts ? Visibility.Visible : Visibility.Collapsed;
+    public string ListeningPortsBadgeText => HasListeningPorts ? $"🔌 {ServiceItem!.PortsCompactText}" : string.Empty;
+    public string ListeningPortsTooltip => HasListeningPorts ? $"Listening TCP ports: {ServiceItem!.PortsDetailText}" : string.Empty;
     public string? ContextExcerpt { get; }
     public IReadOnlyList<HighlightSegment>? SecondaryDetailSegments { get; }
     public bool HasContextExcerpt => !string.IsNullOrEmpty(ContextExcerpt);
@@ -149,6 +158,12 @@ public class PaletteItemViewModel
                 {
                     return ClipboardItem.PlainText.Length > 500 ? ClipboardItem.PlainText[..500] + "..." : ClipboardItem.PlainText;
                 }
+            }
+            if (IsServiceItem && ServiceItem != null)
+            {
+                return ServiceItem.HasListeningPorts
+                    ? $"{ServiceItem.DisplayName} ({ServiceItem.ServiceName})\nStatus: {ServiceItem.StatusText} • {ServiceItem.StartType}\nListening: {ServiceItem.PortsDetailText}"
+                    : $"{ServiceItem.DisplayName} ({ServiceItem.ServiceName})\nStatus: {ServiceItem.StatusText} • {ServiceItem.StartType}";
             }
             return SubtitleTooltip;
         }
@@ -856,6 +871,7 @@ public partial class CommandPaletteView : Window
     private readonly TriggerItem _virtualRestartAdminItem;
     private readonly TriggerItem _virtualRestartStandardUserItem;
     private readonly Dictionary<string, string> _pendingServiceOperations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _favoriteServices = new(StringComparer.OrdinalIgnoreCase);
     private Storyboard? _serviceSpinnerStoryboard;
 
     private static readonly IReadOnlyList<PrefixSuggestionItem> AllPrefixSuggestions =
@@ -982,6 +998,16 @@ public partial class CommandPaletteView : Window
         _includeServicesInAll = settings.CommandPaletteIncludeServicesInAll;
         _maxServicesResultsInAll = settings.CommandPaletteMaxServiceResultsInAll;
         _isPinned = settings.CommandPalettePinnedDefault;
+        if (settings.FavoriteServices != null)
+        {
+            foreach (var svcName in settings.FavoriteServices)
+            {
+                if (!string.IsNullOrWhiteSpace(svcName))
+                {
+                    _favoriteServices.Add(svcName.Trim());
+                }
+            }
+        }
 
         if (_enableUiAnimations)
         {
@@ -1169,7 +1195,12 @@ public partial class CommandPaletteView : Window
 
     private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        SearchWatermark.Visibility = string.IsNullOrEmpty(SearchTextBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        bool isEmpty = string.IsNullOrEmpty(SearchTextBox.Text);
+        SearchWatermark.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        if (ClearSearchBtn != null)
+        {
+            ClearSearchBtn.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
+        }
 
         var matches = GetPrefixSuggestions(SearchTextBox.Text);
         if (matches.Count > 0)
@@ -1190,6 +1221,30 @@ public partial class CommandPaletteView : Window
 
     private bool _isCalcIntelliSenseMinimized = false;
     private bool _isCalcIntelliSenseUserClosed = false;
+
+    private void ClearSearchBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ClearSearchText();
+        e.Handled = true;
+    }
+
+    internal void ClearSearchText()
+    {
+        if (SearchTextBox == null) return;
+        _isCalcPromoted = false;
+        _isCalcIntelliSenseUserClosed = false;
+        if (PrefixAutoCompletePopup != null)
+        {
+            PrefixAutoCompletePopup.IsOpen = false;
+        }
+        if (CalcIntelliSenseDock != null)
+        {
+            CalcIntelliSenseDock.Visibility = Visibility.Collapsed;
+        }
+        SearchTextBox.Text = string.Empty;
+        SearchTextBox.Focus();
+        Keyboard.Focus(SearchTextBox);
+    }
 
     private void UpdateCalcIntelliSense()
     {
@@ -1517,6 +1572,7 @@ public partial class CommandPaletteView : Window
                     .OrderByDescending(x => x.ClipboardItem?.IsPinned == true)
                     .ThenByDescending(x => x.MatchResult?.Score ?? 0)
                     .ToList();
+                vms.AddRange(clipVms);
             }
             else
             {
@@ -1524,9 +1580,24 @@ public partial class CommandPaletteView : Window
                     .OrderByDescending(x => x.ClipboardItem?.IsPinned == true)
                     .ThenByDescending(x => x.ClipboardItem?.CapturedAt ?? DateTime.MinValue)
                     .ToList();
-            }
 
-            vms.AddRange(clipVms);
+                var favClips = clipVms.Where(x => x.IsFavorite).ToList();
+                var otherClips = clipVms.Where(x => !x.IsFavorite).ToList();
+                if (favClips.Count > 0)
+                {
+                    vms.Add(PaletteItemViewModel.CreateSectionHeader($"FAVORITES ({favClips.Count})", hasTopDivider: false));
+                    vms.AddRange(favClips);
+                    if (otherClips.Count > 0)
+                    {
+                        vms.Add(PaletteItemViewModel.CreateSectionHeader($"RECENT CLIPS ({otherClips.Count})", hasTopDivider: true));
+                        vms.AddRange(otherClips);
+                    }
+                }
+                else
+                {
+                    vms.AddRange(clipVms);
+                }
+            }
         }
         else if (_activeFilter == CommandPaletteFilterType.Service)
         {
@@ -1550,6 +1621,7 @@ public partial class CommandPaletteView : Window
             }
 
             _cachedServices ??= _serviceManager.GetServices();
+            ApplyFavoriteState(_cachedServices);
             var serviceVms = new List<PaletteItemViewModel>();
             foreach (var svc in _cachedServices)
             {
@@ -1561,24 +1633,60 @@ public partial class CommandPaletteView : Window
                 {
                     var nameMatch = FuzzyMatcher.MatchText(svc.DisplayName, effectiveQuery);
                     var idMatch = FuzzyMatcher.MatchText(svc.ServiceName, effectiveQuery);
-                    var best = (nameMatch != null && idMatch != null)
+                    double? portScore = MatchServicePort(svc, effectiveQuery);
+
+                    var bestText = (nameMatch != null && idMatch != null)
                         ? (nameMatch.Value.Score >= idMatch.Value.Score ? nameMatch : idMatch)
                         : (nameMatch ?? idMatch);
 
-                    if (best != null)
+                    if (bestText != null || portScore.HasValue)
                     {
-                        serviceVms.Add(CreateServiceViewModel(svc, best.Value.MatchedIndices, best.Value.Score));
+                        double combinedScore = Math.Max(bestText?.Score ?? 0, portScore ?? 0);
+                        serviceVms.Add(CreateServiceViewModel(svc, bestText?.MatchedIndices, combinedScore));
                     }
                 }
             }
 
             if (!string.IsNullOrWhiteSpace(effectiveQuery))
             {
-                serviceVms = serviceVms.OrderByDescending(x => x.MatchResult?.Score ?? 0).ToList();
+                serviceVms = serviceVms
+                    .OrderByDescending(x => x.IsFavorite)
+                    .ThenByDescending(x => x.MatchResult?.Score ?? 0)
+                    .ThenBy(x => x.ServiceItem?.DisplayName, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+            else
+            {
+                serviceVms = serviceVms
+                    .OrderByDescending(x => x.IsFavorite)
+                    .ThenBy(x => x.ServiceItem?.DisplayName, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
             }
 
             vms.AddRange(dedicatedVms);
-            vms.AddRange(serviceVms);
+            if (string.IsNullOrWhiteSpace(effectiveQuery))
+            {
+                var favServices = serviceVms.Where(x => x.IsFavorite).ToList();
+                var otherServices = serviceVms.Where(x => !x.IsFavorite).ToList();
+                if (favServices.Count > 0)
+                {
+                    vms.Add(PaletteItemViewModel.CreateSectionHeader($"FAVORITES ({favServices.Count})", hasTopDivider: dedicatedVms.Count > 0));
+                    vms.AddRange(favServices);
+                    if (otherServices.Count > 0)
+                    {
+                        vms.Add(PaletteItemViewModel.CreateSectionHeader($"ALL SERVICES ({otherServices.Count})", hasTopDivider: true));
+                        vms.AddRange(otherServices);
+                    }
+                }
+                else
+                {
+                    vms.AddRange(serviceVms);
+                }
+            }
+            else
+            {
+                vms.AddRange(serviceVms);
+            }
         }
         else if (!string.IsNullOrWhiteSpace(effectiveQuery) && _activeFilter == CommandPaletteFilterType.All)
         {
@@ -1636,23 +1744,28 @@ public partial class CommandPaletteView : Window
             if (_includeServicesInAll && _serviceManager != null)
             {
                 _cachedServices ??= _serviceManager.GetServices();
-                var matchedServices = new List<(WindowsServiceItem Svc, IReadOnlyList<int> MatchedIndices, double Score)>();
+                ApplyFavoriteState(_cachedServices);
+                var matchedServices = new List<(WindowsServiceItem Svc, IReadOnlyList<int>? MatchedIndices, double Score)>();
                 foreach (var svc in _cachedServices)
                 {
                     var nameMatch = FuzzyMatcher.MatchText(svc.DisplayName, effectiveQuery);
                     var idMatch = FuzzyMatcher.MatchText(svc.ServiceName, effectiveQuery);
-                    var best = (nameMatch != null && idMatch != null)
+                    double? portScore = MatchServicePort(svc, effectiveQuery);
+
+                    var bestText = (nameMatch != null && idMatch != null)
                         ? (nameMatch.Value.Score >= idMatch.Value.Score ? nameMatch : idMatch)
                         : (nameMatch ?? idMatch);
 
-                    if (best != null)
+                    if (bestText != null || portScore.HasValue)
                     {
-                        matchedServices.Add((svc, best.Value.MatchedIndices, best.Value.Score));
+                        double combinedScore = Math.Max(bestText?.Score ?? 0, portScore ?? 0);
+                        matchedServices.Add((svc, bestText?.MatchedIndices, combinedScore));
                     }
                 }
 
                 serviceVms = matchedServices
-                    .OrderByDescending(x => x.Score)
+                    .OrderByDescending(x => x.Svc.IsFavorite)
+                    .ThenByDescending(x => x.Score)
                     .Take(Math.Max(1, _maxServicesResultsInAll))
                     .Select(m => CreateServiceViewModel(m.Svc, m.MatchedIndices, m.Score))
                     .ToList();
@@ -2640,23 +2753,24 @@ public partial class CommandPaletteView : Window
             // Contextual footer hints
             if (vm.IsClipboardItem && vm.ClipboardItem != null)
             {
-                string pinAction = vm.ClipboardItem.IsPinned ? "Unpin" : "Pin";
+                string favAction = vm.ClipboardItem.IsPinned ? "Unfavorite" : "Favorite";
                 if (vm.ClipboardItem.Type == ClipboardItemType.FileList)
                 {
-                    FooterHintsText.Text = $"Enter Paste   •   Shift+Enter Reveal in Explorer   •   Ctrl+P {pinAction}   •   Del Remove";
+                    FooterHintsText.Text = $"Enter Paste   •   Shift+Enter Reveal in Explorer   •   Ctrl+F {favAction}   •   Del Remove";
                 }
                 else if (vm.ClipboardItem.Type == ClipboardItemType.Image)
                 {
-                    FooterHintsText.Text = $"Enter Paste   •   Space QuickLook   •   Ctrl+P {pinAction}   •   Del Remove";
+                    FooterHintsText.Text = $"Enter Paste   •   Space QuickLook   •   Ctrl+F {favAction}   •   Del Remove";
                 }
                 else
                 {
-                    FooterHintsText.Text = $"Enter Paste   •   Shift+Enter Paste Plain Text   •   Ctrl+P {pinAction}   •   Del Remove";
+                    FooterHintsText.Text = $"Enter Paste   •   Shift+Enter Paste Plain Text   •   Ctrl+F {favAction}   •   Del Remove";
                 }
             }
             else if (vm.IsServiceItem && vm.ServiceItem != null)
             {
-                FooterHintsText.Text = "↵ Toggle (Start/Stop)   •   Ctrl+S Start   •   Ctrl+T Stop   •   Ctrl+R Restart   •   Alt+Enter Properties";
+                string favAction = vm.ServiceItem.IsFavorite ? "Unfavorite" : "Favorite";
+                FooterHintsText.Text = $"↵ Toggle   •   Ctrl+F {favAction}   •   Ctrl+S Start   •   Ctrl+T Stop   •   Ctrl+R Restart   •   Alt+Enter Properties";
             }
             else if (vm.IsCalculatorResult)
             {
@@ -2827,6 +2941,21 @@ public partial class CommandPaletteView : Window
                 if (ServicePreviewStartupText != null)
                 {
                     ServicePreviewStartupText.Text = svc.StartType;
+                }
+                if (ServicePreviewPortsSep != null && ServicePreviewPortsText != null)
+                {
+                    if (svc.HasListeningPorts)
+                    {
+                        ServicePreviewPortsText.Text = $"🔌 {svc.PortsCompactText}";
+                        ServicePreviewPortsText.ToolTip = $"Listening TCP ports: {svc.PortsDetailText}";
+                        ServicePreviewPortsSep.Visibility = Visibility.Visible;
+                        ServicePreviewPortsText.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        ServicePreviewPortsSep.Visibility = Visibility.Collapsed;
+                        ServicePreviewPortsText.Visibility = Visibility.Collapsed;
+                    }
                 }
                 UpdateServicePreviewStrip(svc);
                 return;
@@ -3510,14 +3639,22 @@ public partial class CommandPaletteView : Window
                 }
             }
 
-            if (key == Key.P)
+            if (key == Key.F)
             {
-                if (ResultsListBox.SelectedItem is PaletteItemViewModel selClip && selClip.IsClipboardItem && selClip.ClipboardItem != null)
+                if (ResultsListBox.SelectedItem is PaletteItemViewModel selVm)
                 {
-                    _clipboardService?.TogglePin(selClip.ClipboardItem.Id);
-                    FilterResults();
-                    e.Handled = true;
-                    return;
+                    if (selVm.IsClipboardItem && selVm.ClipboardItem != null)
+                    {
+                        ToggleClipboardFavorite(selVm.ClipboardItem);
+                        e.Handled = true;
+                        return;
+                    }
+                    if (selVm.IsServiceItem && selVm.ServiceItem != null)
+                    {
+                        ToggleServiceFavorite(selVm.ServiceItem);
+                        e.Handled = true;
+                        return;
+                    }
                 }
             }
 
@@ -3605,9 +3742,14 @@ public partial class CommandPaletteView : Window
 
         if (key == Key.Escape)
         {
-            string rawQuery = SearchTextBox?.Text?.Trim() ?? string.Empty;
-            bool hasExplicitPrefix = rawQuery.StartsWith("=") || rawQuery.StartsWith("@calc", StringComparison.OrdinalIgnoreCase);
-            if (_isCalcPromoted && !hasExplicitPrefix)
+            if (!string.IsNullOrEmpty(SearchTextBox?.Text))
+            {
+                ClearSearchText();
+                e.Handled = true;
+                return;
+            }
+
+            if (_isCalcPromoted)
             {
                 _isCalcPromoted = false;
                 FilterResults();
@@ -4734,6 +4876,7 @@ public partial class CommandPaletteView : Window
     private void ResultsListBox_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
         WindowsServiceItem? svc = null;
+        ClipboardHistoryItem? clip = null;
 
         if (e.OriginalSource is DependencyObject dep)
         {
@@ -4742,7 +4885,22 @@ public partial class CommandPaletteView : Window
             {
                 ResultsListBox.SelectedItem = vm;
                 svc = vm.ServiceItem;
+                clip = vm.ClipboardItem;
             }
+        }
+
+        if (clip != null)
+        {
+            var menu = ServiceContextMenu ?? new ContextMenu();
+            PopulateClipboardContextMenu(menu, clip);
+
+            menu.PlacementTarget = ResultsListBox;
+            menu.Placement = (e.CursorLeft >= 0 && e.CursorTop >= 0)
+                ? PlacementMode.MousePoint
+                : PlacementMode.Bottom;
+            menu.IsOpen = true;
+            e.Handled = true;
+            return;
         }
 
         svc ??= GetSelectedServiceItem();
@@ -4764,9 +4922,71 @@ public partial class CommandPaletteView : Window
         e.Handled = true;
     }
 
+    private void PopulateClipboardContextMenu(ContextMenu menu, ClipboardHistoryItem clip)
+    {
+        menu.Items.Clear();
+
+        var favItem = new MenuItem
+        {
+            Header = clip.IsPinned
+                ? "☆ Remove from Favorites\t(Ctrl+F)"
+                : "★ Add to Favorites\t(Ctrl+F)"
+        };
+        favItem.Click += (s, args) => ToggleClipboardFavorite(clip);
+        menu.Items.Add(favItem);
+
+        menu.Items.Add(new Separator());
+
+        var pasteItem = new MenuItem { Header = "📋 Paste\t(Enter)" };
+        pasteItem.Click += (s, args) =>
+        {
+            SafeClose();
+            if (_clipboardService != null)
+            {
+                _ = _clipboardService.PasteItemAsync(clip, pasteAsPlainText: false, _targetHwnd);
+            }
+        };
+        menu.Items.Add(pasteItem);
+
+        if (clip.Type is ClipboardItemType.PlainText or ClipboardItemType.RichText)
+        {
+            var plainItem = new MenuItem { Header = "📝 Paste Plain Text\t(Shift+Enter)" };
+            plainItem.Click += (s, args) =>
+            {
+                SafeClose();
+                if (_clipboardService != null)
+                {
+                    _ = _clipboardService.PasteItemAsync(clip, pasteAsPlainText: true, _targetHwnd);
+                }
+            };
+            menu.Items.Add(plainItem);
+        }
+
+        menu.Items.Add(new Separator());
+
+        var deleteItem = new MenuItem { Header = "🗑 Delete\t(Del)" };
+        deleteItem.Click += (s, args) =>
+        {
+            _clipboardService?.DeleteItem(clip.Id);
+            FilterResults();
+        };
+        menu.Items.Add(deleteItem);
+    }
+
     private void PopulateServiceContextMenu(ContextMenu menu, WindowsServiceItem svc)
     {
         menu.Items.Clear();
+
+        var favItem = new MenuItem
+        {
+            Header = svc.IsFavorite
+                ? "☆ Remove from Favorites\t(Ctrl+F)"
+                : "★ Add to Favorites\t(Ctrl+F)"
+        };
+        favItem.Click += (s, args) => ToggleServiceFavorite(svc);
+        menu.Items.Add(favItem);
+
+        menu.Items.Add(new Separator());
 
         var startItem = new MenuItem { Header = "▶ Start Service\t(Ctrl+S)" };
         startItem.IsEnabled = svc.Status != WindowsServiceStatus.Running;
@@ -4799,6 +5019,21 @@ public partial class CommandPaletteView : Window
 
         menu.Items.Add(new Separator());
 
+        if (svc.HasListeningPorts)
+        {
+            var copyPortsItem = new MenuItem { Header = $"🔌 Copy Listening Port(s) ({svc.PortsCopyText})" };
+            copyPortsItem.Click += (s, args) =>
+            {
+                try
+                {
+                    Clipboard.SetText(svc.PortsCopyText);
+                    ShowInlineFeedback($"Copied listening port(s): {svc.PortsCopyText} 🔌");
+                }
+                catch { }
+            };
+            menu.Items.Add(copyPortsItem);
+        }
+
         var copyItem = new MenuItem { Header = "📋 Copy Service Key Name\t(Ctrl+C)" };
         copyItem.Click += (s, args) =>
         {
@@ -4810,6 +5045,142 @@ public partial class CommandPaletteView : Window
             catch { }
         };
         menu.Items.Add(copyItem);
+    }
+
+    private void FavoriteRowBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: PaletteItemViewModel vm })
+        {
+            if (vm.IsServiceItem && vm.ServiceItem != null)
+            {
+                ToggleServiceFavorite(vm.ServiceItem);
+            }
+            else if (vm.IsClipboardItem && vm.ClipboardItem != null)
+            {
+                ToggleClipboardFavorite(vm.ClipboardItem);
+            }
+        }
+        e.Handled = true;
+        SearchTextBox?.Focus();
+    }
+
+    private void ApplyFavoriteState(IEnumerable<WindowsServiceItem>? services)
+    {
+        if (services == null) return;
+        foreach (var svc in services)
+        {
+            svc.IsFavorite = _favoriteServices.Contains(svc.ServiceName);
+        }
+    }
+
+    internal void ToggleServiceFavorite(WindowsServiceItem svc)
+    {
+        if (svc == null || string.IsNullOrWhiteSpace(svc.ServiceName)) return;
+
+        bool isNowFavorite;
+        if (_favoriteServices.Contains(svc.ServiceName))
+        {
+            _favoriteServices.Remove(svc.ServiceName);
+            isNowFavorite = false;
+        }
+        else
+        {
+            _favoriteServices.Add(svc.ServiceName);
+            isNowFavorite = true;
+        }
+
+        svc.IsFavorite = isNowFavorite;
+        PersistFavoriteServices();
+        ShowInlineFeedback(isNowFavorite
+            ? $"★ Added '{svc.DisplayName}' to Favorites"
+            : $"Removed '{svc.DisplayName}' from Favorites");
+        FilterResults(preserveServiceName: svc.ServiceName);
+    }
+
+    internal void ToggleClipboardFavorite(ClipboardHistoryItem clip)
+    {
+        if (clip == null || _clipboardService == null) return;
+
+        _clipboardService.TogglePin(clip.Id);
+        bool isNowFavorite = clip.IsPinned;
+        ShowInlineFeedback(isNowFavorite
+            ? "★ Added clip to Favorites"
+            : "Removed clip from Favorites");
+        FilterResults(preserveSelection: true);
+    }
+
+    private void PersistFavoriteServices()
+    {
+        var updatedList = _favoriteServices
+            .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (Application.Current is App app && app.CachedSettings != null)
+        {
+            app.CachedSettings.FavoriteServices = [.. updatedList];
+        }
+
+        if (_repository == null) return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var settings = await _repository.LoadSettingsAsync().ConfigureAwait(false);
+                settings.FavoriteServices = updatedList;
+                await _repository.SaveSettingsAsync(settings).ConfigureAwait(false);
+            }
+            catch { }
+        });
+    }
+
+    internal static double? MatchServicePort(WindowsServiceItem svc, string query)
+    {
+        if (svc == null || !svc.HasListeningPorts || string.IsNullOrWhiteSpace(query))
+        {
+            return null;
+        }
+
+        string trimmed = query.Trim();
+        if (trimmed.StartsWith("port ", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed.Substring(5).Trim();
+        }
+        else if (trimmed.StartsWith("tcp ", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed.Substring(4).Trim();
+        }
+        trimmed = trimmed.TrimStart(':');
+
+        if (trimmed.Length == 0 || trimmed.Length > 5)
+        {
+            return null;
+        }
+
+        foreach (char ch in trimmed)
+        {
+            if (ch < '0' || ch > '9')
+            {
+                return null;
+            }
+        }
+
+        if (!int.TryParse(trimmed, out int queryPort) || queryPort <= 0 || queryPort > 65535)
+        {
+            return null;
+        }
+
+        if (svc.ListeningPorts.Any(p => p.Port == queryPort))
+        {
+            return 220.0;
+        }
+
+        if (svc.ListeningPorts.Any(p => p.Port.ToString().StartsWith(trimmed, StringComparison.Ordinal)))
+        {
+            return 120.0;
+        }
+
+        return null;
     }
 
     private void Window_Deactivated(object sender, EventArgs e)

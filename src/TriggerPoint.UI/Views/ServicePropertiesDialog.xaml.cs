@@ -101,6 +101,7 @@ public partial class ServicePropertiesDialog : Window
         CanStopText.Text = _details.CanStop ? "Yes" : "No";
         CanPauseText.Text = _details.CanPauseAndContinue ? "Yes" : "No";
         CanShutdownText.Text = _details.CanShutdown ? "Yes" : "No";
+        ListeningPortsText.Text = _details.PortsDetailText;
 
         // Status Badge & Controls
         StatusEmojiText.Text = _details.StatusBadgeEmoji;

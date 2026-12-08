@@ -124,6 +124,7 @@ public class AppSettings
     public int CommandPaletteMaxClipboardResultsInAll { get; set; } = 5;
     public bool CommandPaletteIncludeServicesInAll { get; set; } = true;
     public int CommandPaletteMaxServiceResultsInAll { get; set; } = 5;
+    public List<string> FavoriteServices { get; set; } = [];
     public bool CompactTreeDensity { get; set; } = true;
     public bool ShowDisabledItemsInTree { get; set; } = true;
     public bool ConfirmRevertChanges { get; set; } = true;
@@ -140,6 +141,7 @@ public class AppSettings
     // Smart Clipboard History settings
     public bool EnableClipboardHistory { get; set; } = true;
     public int ClipboardMaxItems { get; set; } = 50;
+    public int ClipboardMaxTotalStorageMb { get; set; } = 0;
     public int ClipboardRetentionDays { get; set; } = 14;
     public int ClipboardMaxItemSizeMb { get; set; } = 10;
     public ShortcutBinding? ClipboardHotkey { get; set; } = new(ModifierKeys.Control | ModifierKeys.Shift, 86, "V");
@@ -177,10 +179,21 @@ public class AppSettings
         if (RecycleBinRetentionDays < 0) RecycleBinRetentionDays = 0;
         if (LogSplitThresholdMb < 10) LogSplitThresholdMb = 10;
         if (LogSplitThresholdMb > 1024) LogSplitThresholdMb = 1024;
-        if (ClipboardMaxItems < 5) ClipboardMaxItems = 5;
-        if (ClipboardMaxItems > 500) ClipboardMaxItems = 500;
-        if (ClipboardRetentionDays < 1) ClipboardRetentionDays = 1;
-        if (ClipboardRetentionDays > 365) ClipboardRetentionDays = 365;
+        if (ClipboardMaxItems != 0)
+        {
+            if (ClipboardMaxItems < 5) ClipboardMaxItems = 5;
+            if (ClipboardMaxItems > 50000) ClipboardMaxItems = 50000;
+        }
+        if (ClipboardMaxTotalStorageMb != 0)
+        {
+            if (ClipboardMaxTotalStorageMb < 10) ClipboardMaxTotalStorageMb = 10;
+            if (ClipboardMaxTotalStorageMb > 10240) ClipboardMaxTotalStorageMb = 10240;
+        }
+        if (ClipboardRetentionDays != 0)
+        {
+            if (ClipboardRetentionDays < 1) ClipboardRetentionDays = 1;
+            if (ClipboardRetentionDays > 3650) ClipboardRetentionDays = 3650;
+        }
         if (ClipboardMaxItemSizeMb < 1) ClipboardMaxItemSizeMb = 1;
         if (ClipboardMaxItemSizeMb > 50) ClipboardMaxItemSizeMb = 50;
         if (CommandPaletteMaxClipboardResultsInAll < 1) CommandPaletteMaxClipboardResultsInAll = 1;
@@ -200,6 +213,12 @@ public class AppSettings
         {
             CheatSheetHotkey = new ShortcutBinding(ModifierKeys.Control | ModifierKeys.Shift, 191, "/");
         }
+
+        FavoriteServices = (FavoriteServices ?? [])
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     public AppSettings Clone()
@@ -207,6 +226,7 @@ public class AppSettings
         var clone = (AppSettings)MemberwiseClone();
         clone.CustomPaletteColors = CustomPaletteColors != null ? [.. CustomPaletteColors] : [];
         clone.AbbreviationGlobalExcludedProcesses = AbbreviationGlobalExcludedProcesses != null ? [.. AbbreviationGlobalExcludedProcesses] : [];
+        clone.FavoriteServices = FavoriteServices != null ? [.. FavoriteServices] : [];
         return clone;
     }
 }

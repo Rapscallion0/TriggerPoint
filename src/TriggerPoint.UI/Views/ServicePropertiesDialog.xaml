@@ -290,6 +290,7 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
                             <!-- Startup Type -->
@@ -317,15 +318,27 @@
                             </StackPanel>
 
                             <!-- Can Pause / Continue -->
-                            <StackPanel Grid.Row="2" Grid.Column="0">
+                            <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,0,8">
                                 <TextBlock Text="CAN PAUSE &amp; CONTINUE" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}"/>
                                 <TextBlock x:Name="CanPauseText" Text="No" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                             </StackPanel>
 
                             <!-- Can Shutdown -->
-                            <StackPanel Grid.Row="2" Grid.Column="2">
+                            <StackPanel Grid.Row="2" Grid.Column="2" Margin="0,0,0,8">
                                 <TextBlock Text="NOTIFIED ON SHUTDOWN" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}"/>
                                 <TextBlock x:Name="CanShutdownText" Text="No" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            </StackPanel>
+
+                            <!-- Listening Ports (TCP) -->
+                            <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3">
+                                <TextBlock Text="LISTENING PORTS (TCP)" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}"/>
+                                <TextBlock x:Name="ListeningPortsText"
+                                           Text="None"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           FontFamily="{DynamicResource CodeFont}"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
                             </StackPanel>
                         </Grid>
                     </Border>

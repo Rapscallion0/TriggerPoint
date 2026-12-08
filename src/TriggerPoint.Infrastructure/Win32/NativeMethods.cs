@@ -864,4 +864,109 @@ public static class NativeMethods
             // Ignore permission or OS failures
         }
     }
+
+    // Windows Service Control Manager (PID enumeration)
+    public const uint SC_MANAGER_ENUMERATE_SERVICE = 0x0004;
+    public const uint SERVICE_QUERY_STATUS = 0x0004;
+    public const int SC_ENUM_PROCESS_INFO = 0;
+    public const int SC_STATUS_PROCESS_INFO = 0;
+    public const uint SERVICE_WIN32 = 0x00000030;
+    public const uint SERVICE_ACTIVE = 0x00000001;
+    public const int ERROR_MORE_DATA = 234;
+    public const int ERROR_INSUFFICIENT_BUFFER = 122;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SERVICE_STATUS_PROCESS
+    {
+        public uint dwServiceType;
+        public uint dwCurrentState;
+        public uint dwControlsAccepted;
+        public uint dwWin32ExitCode;
+        public uint dwServiceSpecificExitCode;
+        public uint dwCheckPoint;
+        public uint dwWaitHint;
+        public uint dwProcessId;
+        public uint dwServiceFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct ENUM_SERVICE_STATUS_PROCESS
+    {
+        public IntPtr lpServiceName;
+        public IntPtr lpDisplayName;
+        public SERVICE_STATUS_PROCESS ServiceStatusProcess;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr OpenSCManager(string? machineName, string? databaseName, uint dwAccess);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr OpenService(IntPtr hSCManager, string lpServiceName, uint dwDesiredAccess);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CloseServiceHandle(IntPtr hSCObject);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumServicesStatusEx(
+        IntPtr hSCManager,
+        int infoLevel,
+        uint dwServiceType,
+        uint dwServiceState,
+        IntPtr lpServices,
+        uint cbBufSize,
+        out uint pcbBytesNeeded,
+        out uint lpServicesReturned,
+        ref uint lpResumeHandle,
+        string? pszGroupName);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool QueryServiceStatusEx(
+        IntPtr hService,
+        int infoLevel,
+        out SERVICE_STATUS_PROCESS lpBuffer,
+        uint cbBufSize,
+        out uint pcbBytesNeeded);
+
+    // IP Helper API (TCP Listener Ports by PID)
+    public const int AF_INET = 2;
+    public const int AF_INET6 = 23;
+    public const int TCP_TABLE_OWNER_PID_LISTENER = 3;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MIB_TCPROW_OWNER_PID
+    {
+        public uint dwState;
+        public uint dwLocalAddr;
+        public uint dwLocalPort;
+        public uint dwRemoteAddr;
+        public uint dwRemotePort;
+        public uint dwOwningPid;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MIB_TCP6ROW_OWNER_PID
+    {
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+        public byte[] ucLocalAddr;
+        public uint dwLocalScopeId;
+        public uint dwLocalPort;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+        public byte[] ucRemoteAddr;
+        public uint dwRemoteScopeId;
+        public uint dwRemotePort;
+        public uint dwState;
+        public uint dwOwningPid;
+    }
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    public static extern uint GetExtendedTcpTable(
+        IntPtr pTcpTable,
+        ref int dwOutBufLen,
+        [MarshalAs(UnmanagedType.Bool)] bool sort,
+        int ipVersion,
+        int tblClass,
+        uint reserved = 0);
 }

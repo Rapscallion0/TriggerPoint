@@ -299,11 +299,12 @@ public partial class ModernMessageDialog : Window
 
     public static SavePromptChoice ShowUnsavedChangesDialog(
         Window? owner, 
-        string itemName)
+        string itemName,
+        string? customMessage = null)
     {
         var dlg = new ModernMessageDialog(
             "Unsaved Changes",
-            $"You have unsaved changes to '{itemName}'.\n\nWhat would you like to do before switching?",
+            customMessage ?? $"You have unsaved changes to '{itemName}'.\n\nWhat would you like to do before switching?",
             primaryButtonText: "💾 Save Changes",
             secondaryButtonText: "Cancel",
             dialogType: ModernDialogType.Warning)

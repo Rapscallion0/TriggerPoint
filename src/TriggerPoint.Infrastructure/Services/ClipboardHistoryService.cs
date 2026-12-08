@@ -4,6 +4,7 @@ using System.Collections.Specialized;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -77,9 +78,20 @@ public class ClipboardHistoryService : IClipboardHistoryService
 
     public void ReloadSettings()
     {
+        bool pruned = false;
         lock (_lock)
         {
             LoadSettingsSync();
+            if (PruneUnpinnedItems())
+            {
+                SaveHistorySync();
+                pruned = true;
+            }
+        }
+
+        if (pruned)
+        {
+            HistoryChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -374,35 +386,135 @@ public class ClipboardHistoryService : IClipboardHistoryService
         };
     }
 
-    private void PruneUnpinnedItems()
+    private const long ItemMetadataOverheadBytes = 300;
+
+    /// <summary>
+    /// Estimates the disk footprint owned by TriggerPoint for a single clipboard item.
+    /// FileList items count only path metadata, never the external files referenced on disk.
+    /// </summary>
+    public static long EstimateItemStorageBytes(ClipboardHistoryItem? item)
+    {
+        if (item == null) return 0;
+
+        long payloadBytes = item.Type switch
+        {
+            ClipboardItemType.Image => GetImageStorageBytes(item),
+            ClipboardItemType.FileList => GetFileListMetadataBytes(item),
+            ClipboardItemType.RichText => item.SizeBytes > 0
+                ? item.SizeBytes
+                : Encoding.UTF8.GetByteCount(item.PlainText ?? string.Empty) + Encoding.UTF8.GetByteCount(item.RichText ?? string.Empty),
+            _ => item.SizeBytes > 0
+                ? item.SizeBytes
+                : Encoding.UTF8.GetByteCount(item.PlainText ?? string.Empty)
+        };
+
+        return Math.Max(0, payloadBytes) + ItemMetadataOverheadBytes;
+    }
+
+    private static long GetImageStorageBytes(ClipboardHistoryItem item)
+    {
+        if (item.SizeBytes > 0) return item.SizeBytes;
+        if (!string.IsNullOrEmpty(item.ImagePath))
+        {
+            try
+            {
+                if (File.Exists(item.ImagePath))
+                {
+                    return new FileInfo(item.ImagePath).Length;
+                }
+            }
+            catch { }
+        }
+        return 0;
+    }
+
+    private static long GetFileListMetadataBytes(ClipboardHistoryItem item)
+    {
+        if (item.FilePaths != null && item.FilePaths.Count > 0)
+        {
+            long sum = 0;
+            foreach (var path in item.FilePaths)
+            {
+                if (!string.IsNullOrEmpty(path))
+                {
+                    sum += Encoding.UTF8.GetByteCount(path);
+                }
+            }
+            return sum;
+        }
+        return Encoding.UTF8.GetByteCount(item.PlainText ?? string.Empty);
+    }
+
+    private bool PruneUnpinnedItems()
     {
         int maxItems = _settings?.ClipboardMaxItems ?? 50;
-        int retentionDays = _settings?.ClipboardRetentionDays ?? 30;
-        DateTime cutoff = DateTime.UtcNow.AddDays(-retentionDays);
+        int retentionDays = _settings?.ClipboardRetentionDays ?? 14;
+        int maxStorageMb = _settings?.ClipboardMaxTotalStorageMb ?? 0;
+        bool modified = false;
 
-        // 1. Remove expired unpinned items
-        var toRemoveExpired = _items.Where(i => !i.IsPinned && i.CapturedAt < cutoff).ToList();
-        foreach (var item in toRemoveExpired)
+        // 1. Remove expired unpinned items (0 = Forever / never expire)
+        if (retentionDays > 0)
         {
-            DeleteAssociatedFiles(item);
-            _items.Remove(item);
+            DateTime cutoff = DateTime.UtcNow.AddDays(-retentionDays);
+            var toRemoveExpired = _items.Where(i => !i.IsPinned && i.CapturedAt < cutoff).ToList();
+            foreach (var item in toRemoveExpired)
+            {
+                DeleteAssociatedFiles(item);
+                _items.Remove(item);
+                modified = true;
+            }
         }
 
-        // 2. Enforce max items count (retaining pinned items)
-        int unpinnedCount = _items.Count(i => !i.IsPinned);
-        if (unpinnedCount > maxItems)
+        // 2. Enforce max items count (0 = Unlimited; favorited/pinned items are preserved)
+        if (maxItems > 0)
         {
-            int removeCount = unpinnedCount - maxItems;
-            for (int i = _items.Count - 1; i >= 0 && removeCount > 0; i--)
+            int unpinnedCount = _items.Count(i => !i.IsPinned);
+            if (unpinnedCount > maxItems)
             {
-                if (!_items[i].IsPinned)
+                int removeCount = unpinnedCount - maxItems;
+                for (int i = _items.Count - 1; i >= 0 && removeCount > 0; i--)
                 {
-                    DeleteAssociatedFiles(_items[i]);
-                    _items.RemoveAt(i);
-                    removeCount--;
+                    if (!_items[i].IsPinned)
+                    {
+                        DeleteAssociatedFiles(_items[i]);
+                        _items.RemoveAt(i);
+                        removeCount--;
+                        modified = true;
+                    }
                 }
             }
         }
+
+        // 3. Enforce max total storage threshold (0 = Unlimited; favorited/pinned items are exempt)
+        if (maxStorageMb > 0)
+        {
+            long budgetBytes = maxStorageMb * 1024L * 1024L;
+            long unpinnedBytes = 0;
+            int unpinnedCount = 0;
+            foreach (var item in _items)
+            {
+                if (!item.IsPinned)
+                {
+                    unpinnedBytes += EstimateItemStorageBytes(item);
+                    unpinnedCount++;
+                }
+            }
+
+            // Always retain at least the newest unpinned clip so a valid capture is never immediately self-evicted
+            for (int i = _items.Count - 1; i >= 0 && unpinnedBytes > budgetBytes && unpinnedCount > 1; i--)
+            {
+                if (!_items[i].IsPinned)
+                {
+                    unpinnedBytes -= EstimateItemStorageBytes(_items[i]);
+                    unpinnedCount--;
+                    DeleteAssociatedFiles(_items[i]);
+                    _items.RemoveAt(i);
+                    modified = true;
+                }
+            }
+        }
+
+        return modified;
     }
 
     private static void DeleteAssociatedFiles(ClipboardHistoryItem item)

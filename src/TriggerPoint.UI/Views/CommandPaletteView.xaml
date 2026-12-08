@@ -146,6 +146,55 @@
             </Setter>
         </Style>
 
+        <!-- Row Favorite Toggle Star Button Style (Services & Clipboard) -->
+        <Style x:Key="RowFavoriteButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Opacity" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ItemHoverBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=IsMouseOver}" Value="True">
+                    <Setter Property="Opacity" Value="0.75"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=IsSelected}" Value="True">
+                    <Setter Property="Opacity" Value="0.8"/>
+                </DataTrigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Opacity" Value="1"/>
+                    <Setter Property="Foreground" Value="#F59E0B"/>
+                </Trigger>
+                <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                    <Setter Property="Opacity" Value="1"/>
+                    <Setter Property="Foreground" Value="#F59E0B"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- Filter Pill Scroll Navigation Button Style -->
         <Style x:Key="FilterPillNavButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
@@ -688,14 +737,21 @@
                                VerticalAlignment="Center"
                                Foreground="{DynamicResource TextMutedBrush}"/>
 
-                    <!-- Search Box with Placeholder -->
+                    <!-- Search Box with Placeholder & Inline Clear Button -->
                     <Grid Grid.Column="2" VerticalAlignment="Center">
-                        <TextBox x:Name="SearchTextBox"
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <TextBox Grid.Column="0"
+                                 x:Name="SearchTextBox"
                                  Style="{StaticResource CommandPaletteSearchTextBoxStyle}"
                                  TextChanged="SearchTextBox_TextChanged"/>
 
                         <!-- Search Watermark Placeholder -->
-                        <TextBlock x:Name="SearchWatermark"
+                        <TextBlock Grid.Column="0"
+                                   x:Name="SearchWatermark"
                                    Text="Search actions, type @ for filters, = for math, or ? for help..."
                                    FontSize="15"
                                    Foreground="{DynamicResource TextMutedBrush}"
@@ -703,6 +759,19 @@
                                    Margin="8,0,0,0"
                                    VerticalAlignment="Center"
                                    Visibility="Visible"/>
+
+                        <!-- Inline Clear Search Button (Visible when search text is non-empty) -->
+                        <Button Grid.Column="1"
+                                x:Name="ClearSearchBtn"
+                                Style="{StaticResource ScopeDismissButtonStyle}"
+                                Width="22" Height="22"
+                                Margin="2,0,4,0"
+                                Focusable="False"
+                                Visibility="Collapsed"
+                                ToolTip="Clear search (Esc)"
+                                Click="ClearSearchBtn_Click">
+                            <TextBlock Text="✕" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}"/>
+                        </Button>
                     </Grid>
 
                     <!-- Scope Badge with Dismiss Button -->
@@ -1079,6 +1148,8 @@
                          BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
                          SelectionMode="Single"
                          SelectionChanged="ResultsListBox_SelectionChanged"
                          MouseDoubleClick="ResultsListBox_MouseDoubleClick"
@@ -1320,21 +1391,33 @@
                                                         Foreground="#E5A93C"/>
                                          </Border>
 
-                                          <!-- Pinned Badge for Clipboard Items -->
+                                          <!-- Listening TCP Ports Micro-Badge (Windows Services) -->
                                           <Border CornerRadius="4"
                                                   BorderThickness="1"
-                                                  BorderBrush="{DynamicResource AccentBrush}"
-                                                  Background="{DynamicResource AccentSubtleBrush}"
+                                                  BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                  Background="{DynamicResource BgTertiaryBrush}"
                                                   Padding="5,1.5"
                                                   Margin="0,0,6,0"
-                                                  ToolTip="Pinned clip"
-                                                  Visibility="{Binding PinBadgeVisibility}"
+                                                  ToolTip="{Binding ListeningPortsTooltip}"
+                                                  Visibility="{Binding ListeningPortsVisibility}"
                                                   VerticalAlignment="Center">
-                                              <TextBlock Text="📌 Pinned"
+                                              <TextBlock Text="{Binding ListeningPortsBadgeText}"
                                                          FontSize="9.5"
                                                          FontWeight="SemiBold"
-                                                         Foreground="{DynamicResource AccentBrush}"/>
+                                                         FontFamily="{StaticResource CodeFont}"
+                                                         Foreground="{DynamicResource TextSecondaryBrush}"/>
                                           </Border>
+
+                                          <!-- Favorite Star Toggle Button (Services & Clipboard) -->
+                                          <Button Style="{StaticResource RowFavoriteButtonStyle}"
+                                                  Visibility="{Binding FavoriteButtonVisibility}"
+                                                  ToolTip="{Binding FavoriteTooltip}"
+                                                  Click="FavoriteRowBtn_Click">
+                                              <TextBlock Text="{Binding FavoriteIconText}"
+                                                         FontSize="13"
+                                                         VerticalAlignment="Center"
+                                                         HorizontalAlignment="Center"/>
+                                          </Button>
 
 
 
@@ -2617,6 +2700,14 @@
                                        FontSize="10.5"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ServicePreviewPortsSep" Text=" • " FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                            <TextBlock x:Name="ServicePreviewPortsText"
+                                       Text=""
+                                       FontSize="10.5"
+                                       FontFamily="{DynamicResource CodeFont}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center"
+                                       Visibility="Collapsed"/>
                         </StackPanel>
                     </Grid>
                 </Grid>
@@ -2935,9 +3026,9 @@
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <Border Grid.Column="0" Style="{DynamicResource KeyBadgeStyle}" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                <TextBlock Text="Ctrl+P" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                <TextBlock Text="Ctrl+F" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                             </Border>
-                                            <TextBlock Grid.Column="1" Text="Pin / unpin selected clipboard item" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="Favorite / unfavorite selected service or clipboard item" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                                         </Grid>
 
                                         <Grid Margin="0,2.5">

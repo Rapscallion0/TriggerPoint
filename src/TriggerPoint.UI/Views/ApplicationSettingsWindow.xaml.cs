@@ -3,10 +3,13 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 using Serilog;
@@ -36,6 +39,19 @@ public partial class ApplicationSettingsWindow : Window
     private string? _currentCustomHex;
     private bool _isAppearanceLoaded;
     private bool _settingsSaved;
+    private bool _initialRunAtStartup;
+    private bool _initialRunAsAdminAtStartup;
+    private bool _initialStartMinimized;
+    private AppSettings _baselineSettings = new();
+    private string _baselineSnapshotJson = string.Empty;
+    private bool _isPopulatingUi;
+    private bool _dirtyEventsHooked;
+    private bool _allowCloseWithoutPrompt;
+    private IReadOnlyList<SettingsSearchResult> _currentSearchResults = [];
+    private SettingHighlightAdorner? _activeHighlightAdorner;
+    private AdornerLayer? _activeHighlightLayer;
+
+    public bool IsDirty { get; private set; }
 
     public enum SettingsCategory
     {
@@ -78,6 +94,7 @@ public partial class ApplicationSettingsWindow : Window
         Loaded += async (s, e) =>
         {
             SelectCategory(initialCategory);
+            UpdateProductivityResponsiveLayout(GetSettingsContentWidth());
             await LoadCurrentSettingsAsync();
             if (HourlyChartCanvas != null)
             {
@@ -96,8 +113,7 @@ public partial class ApplicationSettingsWindow : Window
             ThemeManager.ThemeChanged -= _themeChangedHandler;
             if (!_settingsSaved)
             {
-                ThemeManager.ApplyPreference(_initialTheme);
-                ThemeManager.ApplyAccentColor(_initialAccent, _initialCustomHex);
+                RestoreInitialAppearancePreview();
             }
         };
     }
@@ -210,6 +226,23 @@ public partial class ApplicationSettingsWindow : Window
         }
     }
 
+    private static readonly JsonSerializerOptions SnapshotJsonOptions = new()
+    {
+        WriteIndented = false
+    };
+
+    internal static string ComputeSettingsSnapshot(AppSettings settings)
+    {
+        var normalized = settings.Clone();
+        normalized.Normalize();
+        return JsonSerializer.Serialize(normalized, SnapshotJsonOptions);
+    }
+
+    internal static bool AreSnapshotsDifferent(string? baselineSnapshot, string? currentSnapshot)
+    {
+        return !string.Equals(baselineSnapshot, currentSnapshot, StringComparison.Ordinal);
+    }
+
     private async System.Threading.Tasks.Task LoadCurrentSettingsAsync()
     {
         try
@@ -217,8 +250,29 @@ public partial class ApplicationSettingsWindow : Window
             _currentSettings = await _repository.LoadSettingsAsync();
             _allItems = (await _repository.LoadAsync()).ToList();
 
+            PopulateUiFromSettings(_currentSettings, useLiveStartupState: true);
+            HookSettingsEvents();
+            HookGeneratorEvents();
+            await RefreshRecycleBinStatusAsync();
+
+            CaptureBaselineSnapshot();
+            SettingsStatusText.Text = "Settings loaded.";
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "Failed to load application settings.");
+            SettingsStatusText.Text = "Failed to load settings.";
+        }
+    }
+
+    private void PopulateUiFromSettings(AppSettings settings, bool useLiveStartupState)
+    {
+        _isPopulatingUi = true;
+        _isAppearanceLoaded = false;
+        try
+        {
             // Populate Log Level
-            LogLevelCombo.SelectedIndex = _currentSettings.LogLevel switch
+            LogLevelCombo.SelectedIndex = settings.LogLevel switch
             {
                 LogLevelOption.Verbose => 0,
                 LogLevelOption.Debug => 1,
@@ -230,7 +284,7 @@ public partial class ApplicationSettingsWindow : Window
             };
 
             // Populate Retention Days
-            RetentionDaysCombo.SelectedIndex = _currentSettings.LogRetentionDays switch
+            RetentionDaysCombo.SelectedIndex = settings.LogRetentionDays switch
             {
                 1 => 0,
                 3 => 1,
@@ -240,10 +294,10 @@ public partial class ApplicationSettingsWindow : Window
                 90 => 5,
                 _ => 2
             };
-            RetentionDaysText.Text = $"{_currentSettings.LogRetentionDays} days";
+            RetentionDaysText.Text = $"{settings.LogRetentionDays} days";
 
             // Populate Log Split Threshold
-            LogSplitThresholdCombo.SelectedIndex = _currentSettings.LogSplitThresholdMb switch
+            LogSplitThresholdCombo.SelectedIndex = settings.LogSplitThresholdMb switch
             {
                 25 => 0,
                 50 => 1,
@@ -253,47 +307,42 @@ public partial class ApplicationSettingsWindow : Window
                 1000 => 5,
                 _ => 2
             };
-            LogSplitThresholdText.Text = $"{_currentSettings.LogSplitThresholdMb} MB";
+            LogSplitThresholdText.Text = $"{settings.LogSplitThresholdMb} MB";
 
             // Populate Theme & Visuals
-            _initialTheme = _currentSettings.Theme;
-            _initialAccent = _currentSettings.AccentColor;
-            _initialCustomHex = _currentSettings.CustomAccentHex;
-            _currentCustomHex = _currentSettings.CustomAccentHex;
+            _currentCustomHex = settings.CustomAccentHex;
             if (!string.IsNullOrWhiteSpace(_currentCustomHex))
             {
                 UpdateCustomColorDisplay(_currentCustomHex);
             }
 
-            ThemeCombo.SelectedIndex = _currentSettings.Theme switch
+            ThemeCombo.SelectedIndex = settings.Theme switch
             {
                 ThemePreference.System => 0,
                 ThemePreference.Dark => 1,
                 ThemePreference.Light => 2,
                 _ => 0
             };
-            SelectAccentColorSwatch(_currentSettings.AccentColor);
+            SelectAccentColorSwatch(settings.AccentColor);
             _isAppearanceLoaded = true;
 
-            EnableBackdropEffectsCheck.IsChecked = _currentSettings.EnableBackdropEffects;
-            EnableUiAnimationsCheck.IsChecked = _currentSettings.EnableUiAnimations;
+            EnableBackdropEffectsCheck.IsChecked = settings.EnableBackdropEffects;
+            EnableUiAnimationsCheck.IsChecked = settings.EnableUiAnimations;
 
             // Populate Startup & Minimized
-            RunAtStartupCheck.IsChecked = IsRunAtStartupConfigured() || _currentSettings.RunAtStartup;
-            RunAsAdminStartupCheck.IsChecked = _currentSettings.RunAsAdminAtStartup;
+            RunAtStartupCheck.IsChecked = useLiveStartupState
+                ? (IsRunAtStartupConfigured() || settings.RunAtStartup)
+                : settings.RunAtStartup;
+            RunAsAdminStartupCheck.IsChecked = settings.RunAsAdminAtStartup;
             RunAsAdminStartupCheck.IsEnabled = RunAtStartupCheck.IsChecked == true;
-            RunAtStartupCheck.Checked += (s, e) => RunAsAdminStartupCheck.IsEnabled = true;
-            RunAtStartupCheck.Unchecked += (s, e) => { RunAsAdminStartupCheck.IsEnabled = false; RunAsAdminStartupCheck.IsChecked = false; };
-            StartMinimizedCheck.IsChecked = _currentSettings.StartMinimized;
+            StartMinimizedCheck.IsChecked = settings.StartMinimized;
             UpdateCurrentElevationStatusUI();
-            HideWindowOnTargetCheck.IsChecked = _currentSettings.HideOnTargetWindow;
-            ShowSuccessToastsCheck.IsChecked = _currentSettings.ShowSuccessToasts;
-            ToastPlacementCombo.SelectedIndex = _currentSettings.ToastPlacement == ToastMonitorPlacement.ActiveMonitor ? 1 : 0;
-            ToastPlacementPanel.IsEnabled = _currentSettings.ShowSuccessToasts;
-            ShowSuccessToastsCheck.Checked += (s, e) => ToastPlacementPanel.IsEnabled = true;
-            ShowSuccessToastsCheck.Unchecked += (s, e) => ToastPlacementPanel.IsEnabled = false;
+            HideWindowOnTargetCheck.IsChecked = settings.HideOnTargetWindow;
+            ShowSuccessToastsCheck.IsChecked = settings.ShowSuccessToasts;
+            ToastPlacementCombo.SelectedIndex = settings.ToastPlacement == ToastMonitorPlacement.ActiveMonitor ? 1 : 0;
+            ToastPlacementPanel.IsEnabled = settings.ShowSuccessToasts;
 
-            WindowPlacementCombo.SelectedIndex = _currentSettings.WindowPlacement switch
+            WindowPlacementCombo.SelectedIndex = settings.WindowPlacement switch
             {
                 WindowStartupPlacement.RememberLast => 0,
                 WindowStartupPlacement.PrimaryDisplay => 1,
@@ -301,110 +350,87 @@ public partial class ApplicationSettingsWindow : Window
                 _ => 0
             };
 
-            ValidateOnStartupCheck.IsChecked = _currentSettings.ValidateShortcutsOnStartup;
-            ConfirmRevertChangesCheck.IsChecked = _currentSettings.ConfirmRevertChanges;
+            ValidateOnStartupCheck.IsChecked = settings.ValidateShortcutsOnStartup;
+            ConfirmRevertChangesCheck.IsChecked = settings.ConfirmRevertChanges;
 
             // Populate Explorer Context Menu
             _savedExplorerMenuEnabled = ExplorerContextMenuHelper.IsRegistered();
-            EnableExplorerMenuCheck.IsChecked = _savedExplorerMenuEnabled;
+            EnableExplorerMenuCheck.IsChecked = useLiveStartupState
+                ? _savedExplorerMenuEnabled
+                : settings.EnableExplorerContextMenu;
             UpdateExplorerMenuStatusBadge();
 
             // Populate Global Shortcuts
-            OpenSettingsHotkeyRecorder.Binding = _currentSettings.OpenSettingsHotkey;
-            CommandPaletteHotkeyRecorder.Binding = _currentSettings.CommandPaletteHotkey;
-            CommandPaletteAppHotkeyRecorder.Binding = _currentSettings.CommandPaletteAppHotkey;
-            CommandPaletteSnippetHotkeyRecorder.Binding = _currentSettings.CommandPaletteSnippetHotkey;
-            CommandPaletteWorkflowHotkeyRecorder.Binding = _currentSettings.CommandPaletteWorkflowHotkey;
-            CommandPaletteFolderHotkeyRecorder.Binding = _currentSettings.CommandPaletteFolderHotkey;
-            CommandPaletteServiceHotkeyRecorder.Binding = _currentSettings.CommandPaletteServiceHotkey;
-            CheatSheetHotkeyRecorder.Binding = _currentSettings.CheatSheetHotkey;
-            GlobalClipboardHotkeyRecorder.Binding = _currentSettings.ClipboardHotkey;
-            ShowSnippetKeywordsInCommandPaletteCheck.IsChecked = _currentSettings.ShowSnippetKeywordsInCommandPalette;
-            CommandPalettePinnedDefaultCheck.IsChecked = _currentSettings.CommandPalettePinnedDefault;
-            CommandPaletteIncludeClipboardInAllCheck.IsChecked = _currentSettings.CommandPaletteIncludeClipboardInAll;
-            SelectComboByTag(CommandPaletteMaxClipboardResultsCombo, _currentSettings.CommandPaletteMaxClipboardResultsInAll);
-            CommandPaletteIncludeServicesInAllCheck.IsChecked = _currentSettings.CommandPaletteIncludeServicesInAll;
-            SelectComboByTag(CommandPaletteMaxServicesResultsCombo, _currentSettings.CommandPaletteMaxServiceResultsInAll);
-            OpenSettingsHotkeyRecorder.BindingRecorded += (s, b) => CheckHotkeyConflicts();
-            CommandPaletteHotkeyRecorder.BindingRecorded += (s, b) => CheckHotkeyConflicts();
-            CommandPaletteAppHotkeyRecorder.BindingRecorded += (s, b) => CheckHotkeyConflicts();
-            CommandPaletteSnippetHotkeyRecorder.BindingRecorded += (s, b) => CheckHotkeyConflicts();
-            CommandPaletteWorkflowHotkeyRecorder.BindingRecorded += (s, b) => CheckHotkeyConflicts();
-            CommandPaletteFolderHotkeyRecorder.BindingRecorded += (s, b) => CheckHotkeyConflicts();
-            CommandPaletteServiceHotkeyRecorder.BindingRecorded += (s, b) => CheckHotkeyConflicts();
-            CheatSheetHotkeyRecorder.BindingRecorded += (s, b) => CheckHotkeyConflicts();
-            GlobalClipboardHotkeyRecorder.BindingRecorded += (s, b) =>
-            {
-                if (ClipboardHotkeyRecorder != null)
-                {
-                    ClipboardHotkeyRecorder.Binding = b;
-                }
-                CheckHotkeyConflicts();
-            };
+            OpenSettingsHotkeyRecorder.Binding = settings.OpenSettingsHotkey;
+            CommandPaletteHotkeyRecorder.Binding = settings.CommandPaletteHotkey;
+            CommandPaletteAppHotkeyRecorder.Binding = settings.CommandPaletteAppHotkey;
+            CommandPaletteSnippetHotkeyRecorder.Binding = settings.CommandPaletteSnippetHotkey;
+            CommandPaletteWorkflowHotkeyRecorder.Binding = settings.CommandPaletteWorkflowHotkey;
+            CommandPaletteFolderHotkeyRecorder.Binding = settings.CommandPaletteFolderHotkey;
+            CommandPaletteServiceHotkeyRecorder.Binding = settings.CommandPaletteServiceHotkey;
+            CheatSheetHotkeyRecorder.Binding = settings.CheatSheetHotkey;
+            GlobalClipboardHotkeyRecorder.Binding = settings.ClipboardHotkey;
+            ShowSnippetKeywordsInCommandPaletteCheck.IsChecked = settings.ShowSnippetKeywordsInCommandPalette;
+            CommandPalettePinnedDefaultCheck.IsChecked = settings.CommandPalettePinnedDefault;
+            CommandPaletteIncludeClipboardInAllCheck.IsChecked = settings.CommandPaletteIncludeClipboardInAll;
+            SelectComboByTag(CommandPaletteMaxClipboardResultsCombo, settings.CommandPaletteMaxClipboardResultsInAll);
+            CommandPaletteIncludeServicesInAllCheck.IsChecked = settings.CommandPaletteIncludeServicesInAll;
+            SelectComboByTag(CommandPaletteMaxServicesResultsCombo, settings.CommandPaletteMaxServiceResultsInAll);
             CheckHotkeyConflicts();
 
             // Populate Abbreviation Expander settings
-            EnableAbbreviationExpanderCheck.IsChecked = _currentSettings.EnableAbbreviationExpander;
-            AbbreviationCaseSensitiveCheck.IsChecked = _currentSettings.AbbreviationCaseSensitive;
-            AbbreviationSuppressInFullScreenGamesCheck.IsChecked = _currentSettings.AbbreviationSuppressInFullScreenGames;
-            AbbreviationGlobalExcludedProcessesBox.Text = _currentSettings.AbbreviationGlobalExcludedProcesses != null
-                ? string.Join(", ", _currentSettings.AbbreviationGlobalExcludedProcesses)
+            EnableAbbreviationExpanderCheck.IsChecked = settings.EnableAbbreviationExpander;
+            AbbreviationCaseSensitiveCheck.IsChecked = settings.AbbreviationCaseSensitive;
+            AbbreviationSuppressInFullScreenGamesCheck.IsChecked = settings.AbbreviationSuppressInFullScreenGames;
+            AbbreviationGlobalExcludedProcessesBox.Text = settings.AbbreviationGlobalExcludedProcesses != null
+                ? string.Join(", ", settings.AbbreviationGlobalExcludedProcesses)
                 : string.Empty;
-            EnableAbbreviationSoundFeedbackCheck.IsChecked = _currentSettings.EnableAbbreviationSoundFeedback;
-            AbbreviationSoundProfileCombo.SelectedIndex = _currentSettings.AbbreviationSound switch
+            EnableAbbreviationSoundFeedbackCheck.IsChecked = settings.EnableAbbreviationSoundFeedback;
+            AbbreviationSoundProfileCombo.SelectedIndex = settings.AbbreviationSound switch
             {
                 AbbreviationSoundProfile.SoftChime => 1,
                 AbbreviationSoundProfile.ModernBlip => 2,
                 _ => 0
             };
-            EnableAbbreviationVisualFeedbackCheck.IsChecked = _currentSettings.EnableAbbreviationVisualFeedback;
+            EnableAbbreviationVisualFeedbackCheck.IsChecked = settings.EnableAbbreviationVisualFeedback;
 
             // Populate Clipboard History settings
-            EnableClipboardHistoryCheck.IsChecked = _currentSettings.EnableClipboardHistory;
-            ClipboardHotkeyRecorder.Binding = _currentSettings.ClipboardHotkey;
-            ClipboardHotkeyRecorder.BindingRecorded += (s, b) =>
-            {
-                if (GlobalClipboardHotkeyRecorder != null)
-                {
-                    GlobalClipboardHotkeyRecorder.Binding = b;
-                }
-                CheckHotkeyConflicts();
-            };
-            SelectComboByTag(ClipboardMaxItemsCombo, _currentSettings.ClipboardMaxItems);
-            SelectComboByTag(ClipboardRetentionDaysCombo, _currentSettings.ClipboardRetentionDays);
-            SelectComboByTag(ClipboardMaxItemSizeCombo, _currentSettings.ClipboardMaxItemSizeMb);
+            EnableClipboardHistoryCheck.IsChecked = settings.EnableClipboardHistory;
+            ClipboardHotkeyRecorder.Binding = settings.ClipboardHotkey;
+            SelectPresetOrCustom(ClipboardMaxItemsCombo, ClipboardMaxItemsCustomPanel, ClipboardMaxItemsCustomInput, settings.ClipboardMaxItems);
+            SelectPresetOrCustom(ClipboardMaxStorageCombo, ClipboardMaxStorageCustomPanel, ClipboardMaxStorageCustomInput, settings.ClipboardMaxTotalStorageMb);
+            SelectPresetOrCustom(ClipboardRetentionDaysCombo, ClipboardRetentionDaysCustomPanel, ClipboardRetentionDaysCustomInput, settings.ClipboardRetentionDays);
+            SelectComboByTag(ClipboardMaxItemSizeCombo, settings.ClipboardMaxItemSizeMb);
             RefreshClipboardStorageText();
 
             // Populate Generator Defaults
-            PasswordLengthSlider.Value = _currentSettings.DefaultPasswordLength;
-            PasswordLengthText.Text = $"{_currentSettings.DefaultPasswordLength} chars";
-            PasswordIncludeUppercaseCheck.IsChecked = _currentSettings.DefaultPasswordIncludeUppercase;
-            PasswordIncludeLowercaseCheck.IsChecked = _currentSettings.DefaultPasswordIncludeLowercase;
-            PasswordIncludeDigitsCheck.IsChecked = _currentSettings.DefaultPasswordIncludeDigits;
-            PasswordIncludeSpecialCheck.IsChecked = _currentSettings.DefaultPasswordIncludeSpecial;
-            PasswordExcludeAmbiguousCheck.IsChecked = _currentSettings.DefaultPasswordExcludeAmbiguous;
+            PasswordLengthSlider.Value = settings.DefaultPasswordLength;
+            PasswordLengthText.Text = $"{settings.DefaultPasswordLength} chars";
+            PasswordIncludeUppercaseCheck.IsChecked = settings.DefaultPasswordIncludeUppercase;
+            PasswordIncludeLowercaseCheck.IsChecked = settings.DefaultPasswordIncludeLowercase;
+            PasswordIncludeDigitsCheck.IsChecked = settings.DefaultPasswordIncludeDigits;
+            PasswordIncludeSpecialCheck.IsChecked = settings.DefaultPasswordIncludeSpecial;
+            PasswordExcludeAmbiguousCheck.IsChecked = settings.DefaultPasswordExcludeAmbiguous;
 
-            PassphraseWordCountSlider.Value = _currentSettings.DefaultPassphraseWordCount;
-            PassphraseWordCountText.Text = $"{_currentSettings.DefaultPassphraseWordCount} words";
-            SelectComboByTag(PassphraseSeparatorCombo, _currentSettings.DefaultPassphraseSeparator.ToString());
-            PassphraseCapitalizeCheck.IsChecked = _currentSettings.DefaultPassphraseCapitalize;
-            PassphraseIncludeNumberCheck.IsChecked = _currentSettings.DefaultPassphraseIncludeNumber;
-            SelectComboByTag(PassphraseLeetModeCombo, _currentSettings.DefaultPassphraseLeetMode.ToString());
-            SelectComboByTag(PassphraseLeetIntensityCombo, _currentSettings.DefaultPassphraseLeetIntensity.ToString());
+            PassphraseWordCountSlider.Value = settings.DefaultPassphraseWordCount;
+            PassphraseWordCountText.Text = $"{settings.DefaultPassphraseWordCount} words";
+            SelectComboByTag(PassphraseSeparatorCombo, settings.DefaultPassphraseSeparator.ToString());
+            PassphraseCapitalizeCheck.IsChecked = settings.DefaultPassphraseCapitalize;
+            PassphraseIncludeNumberCheck.IsChecked = settings.DefaultPassphraseIncludeNumber;
+            SelectComboByTag(PassphraseLeetModeCombo, settings.DefaultPassphraseLeetMode.ToString());
+            SelectComboByTag(PassphraseLeetIntensityCombo, settings.DefaultPassphraseLeetIntensity.ToString());
 
-            SelectComboByTag(GuidFormatCombo, _currentSettings.DefaultGuidFormat.ToString());
-            GeneratorCandidateCountSlider.Value = _currentSettings.GeneratorCandidateCount;
-            GeneratorCandidateCountText.Text = $"{_currentSettings.GeneratorCandidateCount} candidates";
+            SelectComboByTag(GuidFormatCombo, settings.DefaultGuidFormat.ToString());
+            GeneratorCandidateCountSlider.Value = settings.GeneratorCandidateCount;
+            GeneratorCandidateCountText.Text = $"{settings.GeneratorCandidateCount} candidates";
 
-            HookGeneratorEvents();
             UpdateGeneratorPreview();
 
             // Populate Recycle Bin retention
-            bool neverDelete = _currentSettings.RecycleBinRetentionDays == 0;
+            bool neverDelete = settings.RecycleBinRetentionDays == 0;
             NeverDeleteRecycleCheck.IsChecked = neverDelete;
             RecycleRetentionDaysInput.IsEnabled = !neverDelete;
-            RecycleRetentionDaysInput.Text = neverDelete ? "0" : _currentSettings.RecycleBinRetentionDays.ToString();
-            await RefreshRecycleBinStatusAsync();
+            RecycleRetentionDaysInput.Text = neverDelete ? "0" : settings.RecycleBinRetentionDays.ToString();
 
             // Populate Portable mode specifics
             if (_pathsService?.IsPortable == true)
@@ -419,7 +445,7 @@ public partial class ApplicationSettingsWindow : Window
                 PortableStartupAdvisoryBorder.Visibility = Visibility.Collapsed;
                 CleanupHostIntegrationOnExitCheck.Visibility = Visibility.Collapsed;
             }
-            CleanupHostIntegrationOnExitCheck.IsChecked = _currentSettings.CleanupHostIntegrationOnExit;
+            CleanupHostIntegrationOnExitCheck.IsChecked = settings.CleanupHostIntegrationOnExit;
 
             if (_pathsService != null)
             {
@@ -436,16 +462,370 @@ public partial class ApplicationSettingsWindow : Window
                 }
             }
 
-            // Populate Update Settings
+            // Populate Update Settings & Backup telemetry
             PopulateUpdateSettingsUI();
-
-            SettingsStatusText.Text = "Settings loaded.";
+            UpdateBackupCardUI();
+            UpdateDependentControlStates();
         }
-        catch (Exception ex)
+        finally
         {
-            Logger.Error(ex, "Failed to load application settings.");
-            SettingsStatusText.Text = "Failed to load settings.";
+            _isAppearanceLoaded = true;
+            _isPopulatingUi = false;
         }
+    }
+
+    private void HookSettingsEvents()
+    {
+        if (_dirtyEventsHooked) return;
+        _dirtyEventsHooked = true;
+
+        void OnDirty(object? s, EventArgs e) => UpdateDirtyState();
+        void OnRoutedDirty(object s, RoutedEventArgs e) => UpdateDirtyState();
+
+        // System startup & toast dependencies
+        RunAtStartupCheck.Checked += (s, e) => UpdateDirtyState();
+        RunAtStartupCheck.Unchecked += (s, e) =>
+        {
+            RunAsAdminStartupCheck.IsChecked = false;
+            UpdateDirtyState();
+        };
+        ShowSuccessToastsCheck.Checked += (s, e) => UpdateDirtyState();
+        ShowSuccessToastsCheck.Unchecked += (s, e) => UpdateDirtyState();
+
+        // Hotkey recorders
+        OpenSettingsHotkeyRecorder.BindingRecorded += (s, b) => { CheckHotkeyConflicts(); UpdateDirtyState(); };
+        CommandPaletteHotkeyRecorder.BindingRecorded += (s, b) => { CheckHotkeyConflicts(); UpdateDirtyState(); };
+        CommandPaletteAppHotkeyRecorder.BindingRecorded += (s, b) => { CheckHotkeyConflicts(); UpdateDirtyState(); };
+        CommandPaletteSnippetHotkeyRecorder.BindingRecorded += (s, b) => { CheckHotkeyConflicts(); UpdateDirtyState(); };
+        CommandPaletteWorkflowHotkeyRecorder.BindingRecorded += (s, b) => { CheckHotkeyConflicts(); UpdateDirtyState(); };
+        CommandPaletteFolderHotkeyRecorder.BindingRecorded += (s, b) => { CheckHotkeyConflicts(); UpdateDirtyState(); };
+        CommandPaletteServiceHotkeyRecorder.BindingRecorded += (s, b) => { CheckHotkeyConflicts(); UpdateDirtyState(); };
+        CheatSheetHotkeyRecorder.BindingRecorded += (s, b) => { CheckHotkeyConflicts(); UpdateDirtyState(); };
+        GlobalClipboardHotkeyRecorder.BindingRecorded += (s, b) =>
+        {
+            if (ClipboardHotkeyRecorder != null && !Equals(ClipboardHotkeyRecorder.Binding, b))
+            {
+                ClipboardHotkeyRecorder.Binding = b;
+            }
+            CheckHotkeyConflicts();
+            UpdateDirtyState();
+        };
+        ClipboardHotkeyRecorder.BindingRecorded += (s, b) =>
+        {
+            if (GlobalClipboardHotkeyRecorder != null && !Equals(GlobalClipboardHotkeyRecorder.Binding, b))
+            {
+                GlobalClipboardHotkeyRecorder.Binding = b;
+            }
+            CheckHotkeyConflicts();
+            UpdateDirtyState();
+        };
+
+        // Appearance checkboxes
+        EnableBackdropEffectsCheck.Click += OnRoutedDirty;
+        EnableUiAnimationsCheck.Click += OnRoutedDirty;
+
+        // Shortcuts & Abbreviation Expander controls
+        ShowSnippetKeywordsInCommandPaletteCheck.Click += OnRoutedDirty;
+        CommandPalettePinnedDefaultCheck.Click += OnRoutedDirty;
+        CommandPaletteIncludeClipboardInAllCheck.Click += OnRoutedDirty;
+        CommandPaletteMaxClipboardResultsCombo.SelectionChanged += OnDirty;
+        CommandPaletteIncludeServicesInAllCheck.Click += OnRoutedDirty;
+        CommandPaletteMaxServicesResultsCombo.SelectionChanged += OnDirty;
+        EnableAbbreviationExpanderCheck.Click += OnRoutedDirty;
+        AbbreviationCaseSensitiveCheck.Click += OnRoutedDirty;
+        AbbreviationSuppressInFullScreenGamesCheck.Click += OnRoutedDirty;
+        AbbreviationGlobalExcludedProcessesBox.TextChanged += (s, e) => UpdateDirtyState();
+        EnableAbbreviationSoundFeedbackCheck.Click += OnRoutedDirty;
+        AbbreviationSoundProfileCombo.SelectionChanged += OnDirty;
+        EnableAbbreviationVisualFeedbackCheck.Click += OnRoutedDirty;
+
+        // System controls
+        RunAsAdminStartupCheck.Click += OnRoutedDirty;
+        StartMinimizedCheck.Click += OnRoutedDirty;
+        HideWindowOnTargetCheck.Click += OnRoutedDirty;
+        CleanupHostIntegrationOnExitCheck.Click += OnRoutedDirty;
+        ToastPlacementCombo.SelectionChanged += OnDirty;
+        WindowPlacementCombo.SelectionChanged += OnDirty;
+        ValidateOnStartupCheck.Click += OnRoutedDirty;
+        ConfirmRevertChangesCheck.Click += OnRoutedDirty;
+
+        // Logging & Updates controls
+        LogLevelCombo.SelectionChanged += OnDirty;
+        RetentionDaysCombo.SelectionChanged += OnDirty;
+        LogSplitThresholdCombo.SelectionChanged += OnDirty;
+        UpdateFrequencyCombo.SelectionChanged += OnDirty;
+        SilentInstallUpdatesCheck.Click += OnRoutedDirty;
+        ShowUpdateDialogOnStartupCheck.Click += OnRoutedDirty;
+        IncludePreReleasesCheck.Click += OnRoutedDirty;
+
+        // Data & Clipboard controls
+        RecycleRetentionDaysInput.TextChanged += (s, e) => UpdateDirtyState();
+        EnableClipboardHistoryCheck.Click += OnRoutedDirty;
+        ClipboardMaxItemSizeCombo.SelectionChanged += OnDirty;
+    }
+
+    private AppSettings CaptureSettingsFromUi(AppSettings baseSettings)
+    {
+        var result = baseSettings.Clone();
+
+        result.LogLevel = LogLevelCombo.SelectedIndex switch
+        {
+            0 => LogLevelOption.Verbose,
+            1 => LogLevelOption.Debug,
+            2 => LogLevelOption.Information,
+            3 => LogLevelOption.Warning,
+            4 => LogLevelOption.Error,
+            5 => LogLevelOption.Fatal,
+            _ => LogLevelOption.Information
+        };
+        result.LogRetentionDays = GetSelectedRetentionDays();
+        result.LogSplitThresholdMb = GetSelectedLogSplitThreshold();
+
+        result.Theme = ThemeCombo.SelectedIndex switch
+        {
+            0 => ThemePreference.System,
+            1 => ThemePreference.Dark,
+            2 => ThemePreference.Light,
+            _ => ThemePreference.System
+        };
+        result.AccentColor = GetSelectedAccentChoice();
+        result.CustomAccentHex = _currentCustomHex;
+        result.EnableBackdropEffects = EnableBackdropEffectsCheck.IsChecked == true;
+        result.EnableUiAnimations = EnableUiAnimationsCheck.IsChecked == true;
+
+        result.RunAtStartup = RunAtStartupCheck.IsChecked == true;
+        result.RunAsAdminAtStartup = RunAsAdminStartupCheck.IsChecked == true;
+        result.StartMinimized = StartMinimizedCheck.IsChecked == true;
+        result.HideOnTargetWindow = HideWindowOnTargetCheck.IsChecked == true;
+        result.ShowSuccessToasts = ShowSuccessToastsCheck.IsChecked == true;
+        result.ToastPlacement = ToastPlacementCombo.SelectedIndex == 1
+            ? ToastMonitorPlacement.ActiveMonitor
+            : ToastMonitorPlacement.PrimaryMonitor;
+        result.WindowPlacement = WindowPlacementCombo.SelectedIndex switch
+        {
+            0 => WindowStartupPlacement.RememberLast,
+            1 => WindowStartupPlacement.PrimaryDisplay,
+            2 => WindowStartupPlacement.CursorDisplay,
+            _ => WindowStartupPlacement.RememberLast
+        };
+        result.ValidateShortcutsOnStartup = ValidateOnStartupCheck.IsChecked == true;
+        result.ConfirmRevertChanges = ConfirmRevertChangesCheck.IsChecked == true;
+        result.EnableExplorerContextMenu = EnableExplorerMenuCheck.IsChecked == true;
+        result.CleanupHostIntegrationOnExit = CleanupHostIntegrationOnExitCheck.IsChecked == true;
+
+        result.OpenSettingsHotkey = OpenSettingsHotkeyRecorder.Binding;
+        result.CommandPaletteHotkey = CommandPaletteHotkeyRecorder.Binding;
+        result.CommandPaletteAppHotkey = CommandPaletteAppHotkeyRecorder.Binding;
+        result.CommandPaletteSnippetHotkey = CommandPaletteSnippetHotkeyRecorder.Binding;
+        result.CommandPaletteWorkflowHotkey = CommandPaletteWorkflowHotkeyRecorder.Binding;
+        result.CommandPaletteFolderHotkey = CommandPaletteFolderHotkeyRecorder.Binding;
+        result.CommandPaletteServiceHotkey = CommandPaletteServiceHotkeyRecorder.Binding;
+        result.CheatSheetHotkey = CheatSheetHotkeyRecorder.Binding;
+        result.ShowSnippetKeywordsInCommandPalette = ShowSnippetKeywordsInCommandPaletteCheck.IsChecked == true;
+        result.CommandPalettePinnedDefault = CommandPalettePinnedDefaultCheck.IsChecked == true;
+        result.CommandPaletteIncludeClipboardInAll = CommandPaletteIncludeClipboardInAllCheck.IsChecked == true;
+        if (CommandPaletteMaxClipboardResultsCombo.SelectedItem is ComboBoxItem maxClipItem && int.TryParse(maxClipItem.Tag?.ToString(), out int maxClipVal))
+        {
+            result.CommandPaletteMaxClipboardResultsInAll = maxClipVal;
+        }
+        result.CommandPaletteIncludeServicesInAll = CommandPaletteIncludeServicesInAllCheck.IsChecked == true;
+        if (CommandPaletteMaxServicesResultsCombo.SelectedItem is ComboBoxItem maxSvcItem && int.TryParse(maxSvcItem.Tag?.ToString(), out int maxSvcVal))
+        {
+            result.CommandPaletteMaxServiceResultsInAll = maxSvcVal;
+        }
+
+        result.EnableAbbreviationExpander = EnableAbbreviationExpanderCheck.IsChecked == true;
+        result.AbbreviationCaseSensitive = AbbreviationCaseSensitiveCheck.IsChecked == true;
+        result.AbbreviationSuppressInFullScreenGames = AbbreviationSuppressInFullScreenGamesCheck.IsChecked == true;
+        result.AbbreviationGlobalExcludedProcesses = AbbreviationGlobalExcludedProcessesBox.Text
+            .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        result.EnableAbbreviationSoundFeedback = EnableAbbreviationSoundFeedbackCheck.IsChecked == true;
+        result.AbbreviationSound = AbbreviationSoundProfileCombo.SelectedIndex switch
+        {
+            1 => AbbreviationSoundProfile.SoftChime,
+            2 => AbbreviationSoundProfile.ModernBlip,
+            _ => AbbreviationSoundProfile.SubtleClick
+        };
+        result.EnableAbbreviationVisualFeedback = EnableAbbreviationVisualFeedbackCheck.IsChecked == true;
+
+        result.UpdateFrequency = UpdateFrequencyCombo.SelectedIndex switch
+        {
+            0 => UpdateCheckFrequency.OnStartup,
+            1 => UpdateCheckFrequency.Daily,
+            2 => UpdateCheckFrequency.Weekly,
+            3 => UpdateCheckFrequency.Monthly,
+            4 => UpdateCheckFrequency.ManualOnly,
+            _ => UpdateCheckFrequency.Daily
+        };
+        result.SilentInstallUpdates = SilentInstallUpdatesCheck.IsChecked == true;
+        result.ShowUpdateDialogOnStartup = ShowUpdateDialogOnStartupCheck.IsChecked == true;
+        result.IncludePreReleases = IncludePreReleasesCheck.IsChecked == true;
+
+        int recycleDays = baseSettings.RecycleBinRetentionDays > 0 ? baseSettings.RecycleBinRetentionDays : 30;
+        if (NeverDeleteRecycleCheck.IsChecked == true)
+        {
+            recycleDays = 0;
+        }
+        else if (int.TryParse(RecycleRetentionDaysInput.Text.Trim(), out int parsedDays))
+        {
+            recycleDays = Math.Clamp(parsedDays, 1, 3650);
+        }
+        result.RecycleBinRetentionDays = recycleDays;
+
+        result.EnableClipboardHistory = EnableClipboardHistoryCheck.IsChecked == true;
+        result.ClipboardHotkey = GlobalClipboardHotkeyRecorder?.Binding ?? ClipboardHotkeyRecorder.Binding;
+        result.ClipboardMaxItems = ReadPresetOrCustom(
+            ClipboardMaxItemsCombo, ClipboardMaxItemsCustomInput, min: 5, max: 50000, fallback: baseSettings.ClipboardMaxItems);
+        result.ClipboardMaxTotalStorageMb = ReadPresetOrCustom(
+            ClipboardMaxStorageCombo, ClipboardMaxStorageCustomInput, min: 10, max: 10240, fallback: baseSettings.ClipboardMaxTotalStorageMb);
+        result.ClipboardRetentionDays = ReadPresetOrCustom(
+            ClipboardRetentionDaysCombo, ClipboardRetentionDaysCustomInput, min: 1, max: 3650, fallback: baseSettings.ClipboardRetentionDays);
+        if (ClipboardMaxItemSizeCombo.SelectedItem is ComboBoxItem sizeItem && int.TryParse(sizeItem.Tag?.ToString(), out int sizeVal))
+        {
+            result.ClipboardMaxItemSizeMb = sizeVal;
+        }
+
+        result.DefaultPasswordLength = (int)Math.Clamp(PasswordLengthSlider.Value, 4, 256);
+        result.DefaultPasswordIncludeUppercase = PasswordIncludeUppercaseCheck.IsChecked == true;
+        result.DefaultPasswordIncludeLowercase = PasswordIncludeLowercaseCheck.IsChecked == true;
+        result.DefaultPasswordIncludeDigits = PasswordIncludeDigitsCheck.IsChecked == true;
+        result.DefaultPasswordIncludeSpecial = PasswordIncludeSpecialCheck.IsChecked == true;
+        result.DefaultPasswordExcludeAmbiguous = PasswordExcludeAmbiguousCheck.IsChecked == true;
+
+        result.DefaultPassphraseWordCount = (int)Math.Clamp(PassphraseWordCountSlider.Value, 2, 12);
+        if (PassphraseSeparatorCombo.SelectedItem is ComboBoxItem sepItem &&
+            Enum.TryParse<PassphraseSeparatorOption>(sepItem.Tag?.ToString(), out var sepOpt))
+        {
+            result.DefaultPassphraseSeparator = sepOpt;
+        }
+        result.DefaultPassphraseCapitalize = PassphraseCapitalizeCheck.IsChecked == true;
+        result.DefaultPassphraseIncludeNumber = PassphraseIncludeNumberCheck.IsChecked == true;
+        if (PassphraseLeetModeCombo.SelectedItem is ComboBoxItem leetItem &&
+            Enum.TryParse<PassphraseLeetMode>(leetItem.Tag?.ToString(), out var leetMode))
+        {
+            result.DefaultPassphraseLeetMode = leetMode;
+        }
+        if (PassphraseLeetIntensityCombo.SelectedItem is ComboBoxItem intItem &&
+            Enum.TryParse<PassphraseLeetIntensity>(intItem.Tag?.ToString(), out var leetIntensity))
+        {
+            result.DefaultPassphraseLeetIntensity = leetIntensity;
+        }
+        if (GuidFormatCombo.SelectedItem is ComboBoxItem guidItem &&
+            Enum.TryParse<GuidFormatOption>(guidItem.Tag?.ToString(), out var guidFmt))
+        {
+            result.DefaultGuidFormat = guidFmt;
+        }
+        result.GeneratorCandidateCount = (int)Math.Clamp(GeneratorCandidateCountSlider.Value, 1, 25);
+
+        result.Normalize();
+        return result;
+    }
+
+    private void CaptureBaselineSnapshot()
+    {
+        _baselineSettings = CaptureSettingsFromUi(_currentSettings);
+        _baselineSnapshotJson = ComputeSettingsSnapshot(_baselineSettings);
+        _initialTheme = _baselineSettings.Theme;
+        _initialAccent = _baselineSettings.AccentColor;
+        _initialCustomHex = _baselineSettings.CustomAccentHex;
+        _initialRunAtStartup = _baselineSettings.RunAtStartup;
+        _initialRunAsAdminAtStartup = _baselineSettings.RunAsAdminAtStartup;
+        _initialStartMinimized = _baselineSettings.StartMinimized;
+        SetDirtyState(false);
+    }
+
+    internal readonly record struct DependentControlStates(
+        bool IsPassphraseLeetIntensityEnabled,
+        bool IsAbbreviationExpanderOptionsEnabled,
+        bool IsAbbreviationSoundOptionsEnabled,
+        bool IsClipboardHistoryFeaturesEnabled,
+        bool IsCommandPaletteClipboardMaxResultsEnabled,
+        bool IsCommandPaletteServicesMaxResultsEnabled,
+        bool IsStartupAdminEnabled,
+        bool IsToastPlacementEnabled,
+        bool IsStartupUpdateDialogPromptEnabled,
+        bool IsRecycleRetentionDaysEnabled);
+
+    internal static DependentControlStates ComputeDependentControlStates(AppSettings settings)
+    {
+        bool expanderEnabled = settings.EnableAbbreviationExpander;
+        bool clipboardEnabled = settings.EnableClipboardHistory;
+        return new DependentControlStates(
+            IsPassphraseLeetIntensityEnabled: settings.DefaultPassphraseLeetMode != PassphraseLeetMode.None,
+            IsAbbreviationExpanderOptionsEnabled: expanderEnabled,
+            IsAbbreviationSoundOptionsEnabled: expanderEnabled && settings.EnableAbbreviationSoundFeedback,
+            IsClipboardHistoryFeaturesEnabled: clipboardEnabled,
+            IsCommandPaletteClipboardMaxResultsEnabled: clipboardEnabled && settings.CommandPaletteIncludeClipboardInAll,
+            IsCommandPaletteServicesMaxResultsEnabled: settings.CommandPaletteIncludeServicesInAll,
+            IsStartupAdminEnabled: settings.RunAtStartup,
+            IsToastPlacementEnabled: settings.ShowSuccessToasts,
+            IsStartupUpdateDialogPromptEnabled: settings.UpdateFrequency != UpdateCheckFrequency.ManualOnly,
+            IsRecycleRetentionDaysEnabled: settings.RecycleBinRetentionDays != 0);
+    }
+
+    private static void ApplyEnabledState(UIElement? element, bool enabled, bool dimWhenDisabled = true)
+    {
+        if (element == null) return;
+        element.IsEnabled = enabled;
+        element.Opacity = enabled || !dimWhenDisabled ? 1.0 : 0.5;
+    }
+
+    private void UpdateDependentControlStates()
+    {
+        var states = ComputeDependentControlStates(CaptureSettingsFromUi(_currentSettings));
+
+        ApplyEnabledState(PassphraseLeetIntensityRow, states.IsPassphraseLeetIntensityEnabled);
+        ApplyEnabledState(AbbreviationExpanderOptionsPanel, states.IsAbbreviationExpanderOptionsEnabled);
+        ApplyEnabledState(AbbreviationSoundOptionsPanel, states.IsAbbreviationSoundOptionsEnabled, dimWhenDisabled: states.IsAbbreviationExpanderOptionsEnabled);
+        ApplyEnabledState(GlobalClipboardHotkeyRow, states.IsClipboardHistoryFeaturesEnabled);
+        ApplyEnabledState(CommandPaletteClipboardInclusionRow, states.IsClipboardHistoryFeaturesEnabled);
+        ApplyEnabledState(CommandPaletteMaxClipboardResultsPanel, states.IsCommandPaletteClipboardMaxResultsEnabled, dimWhenDisabled: states.IsClipboardHistoryFeaturesEnabled);
+        ApplyEnabledState(CommandPaletteMaxServicesResultsPanel, states.IsCommandPaletteServicesMaxResultsEnabled);
+        ApplyEnabledState(ClipboardHotkeyRow, states.IsClipboardHistoryFeaturesEnabled);
+        ApplyEnabledState(ClipboardLimitsCard, states.IsClipboardHistoryFeaturesEnabled);
+        ApplyEnabledState(RunAsAdminStartupCheck, states.IsStartupAdminEnabled);
+        ApplyEnabledState(ToastPlacementPanel, states.IsToastPlacementEnabled);
+        ApplyEnabledState(ShowUpdateDialogOnStartupCheck, states.IsStartupUpdateDialogPromptEnabled);
+        ApplyEnabledState(RecycleDaysPanel, states.IsRecycleRetentionDaysEnabled);
+        if (RecycleRetentionDaysInput != null)
+        {
+            RecycleRetentionDaysInput.IsEnabled = states.IsRecycleRetentionDaysEnabled;
+        }
+    }
+
+    private void UpdateDirtyState()
+    {
+        if (_isPopulatingUi || string.IsNullOrEmpty(_baselineSnapshotJson)) return;
+
+        UpdateDependentControlStates();
+        var currentSnapshot = ComputeSettingsSnapshot(CaptureSettingsFromUi(_currentSettings));
+        SetDirtyState(AreSnapshotsDifferent(_baselineSnapshotJson, currentSnapshot));
+    }
+
+    private void SetDirtyState(bool dirty)
+    {
+        IsDirty = dirty;
+        if (SaveSettingsBtn != null) SaveSettingsBtn.IsEnabled = dirty;
+        if (RevertSettingsBtn != null) RevertSettingsBtn.IsEnabled = dirty;
+        if (SettingsStatusText != null)
+        {
+            if (dirty)
+            {
+                SettingsStatusText.Text = "Unsaved changes.";
+            }
+            else if (SettingsStatusText.Text == "Unsaved changes.")
+            {
+                SettingsStatusText.Text = "Ready.";
+            }
+        }
+    }
+
+    private void RestoreInitialAppearancePreview()
+    {
+        ThemeManager.ApplyPreference(_initialTheme);
+        ThemeManager.ApplyAccentColor(_initialAccent, _initialCustomHex);
     }
 
     private void CheckHotkeyConflicts()
@@ -514,6 +894,7 @@ public partial class ApplicationSettingsWindow : Window
         {
             RecycleRetentionDaysInput.Text = "30";
         }
+        UpdateDirtyState();
     }
 
     private void RecycleRetentionDaysInput_PreviewTextInput(object sender, TextCompositionEventArgs e)
@@ -580,8 +961,14 @@ public partial class ApplicationSettingsWindow : Window
             }
             else
             {
+                if (string.Equals(_currentCustomHex, "#8B5CF6", StringComparison.OrdinalIgnoreCase) &&
+                    string.IsNullOrEmpty(_baselineSettings.CustomAccentHex))
+                {
+                    _currentCustomHex = _baselineSettings.CustomAccentHex;
+                }
                 ThemeManager.ApplyAccentColor(choice);
             }
+            UpdateDirtyState();
         }
     }
 
@@ -606,6 +993,7 @@ public partial class ApplicationSettingsWindow : Window
             {
                 ThemeManager.ApplyAccentColor(AccentColorChoice.Custom, _currentCustomHex);
             }
+            UpdateDirtyState();
         }
     }
 
@@ -641,6 +1029,7 @@ public partial class ApplicationSettingsWindow : Window
             CustomColorPanel.Visibility = Visibility.Visible;
         }
         ThemeManager.ApplyAccentColor(AccentColorChoice.Custom, _currentCustomHex);
+        UpdateDirtyState();
     }
 
     private void UpdateCustomColorDisplay(string hex)
@@ -666,6 +1055,7 @@ public partial class ApplicationSettingsWindow : Window
             _ => ThemePreference.System
         };
         ThemeManager.ApplyPreference(themePref);
+        UpdateDirtyState();
     }
 
     private AccentColorChoice GetSelectedAccentChoice()
@@ -708,10 +1098,19 @@ public partial class ApplicationSettingsWindow : Window
     {
         int folderCount = _allItems.Count(x => x.ActionType == ActionType.Folder);
         int actionCount = _allItems.Count(x => x.ActionType != ActionType.Folder);
-        BackupTelemetryText.Text = $"Current Data: {folderCount} Folder(s), {actionCount} Action(s) | Theme: {_currentSettings.Theme}, Logging: {_currentSettings.LogLevel}";
+        if (BackupTelemetryText != null)
+        {
+            BackupTelemetryText.Text = $"Current Data: {folderCount} Folder(s), {actionCount} Action(s) | Theme: {_currentSettings.Theme}, Logging: {_currentSettings.LogLevel}";
+        }
 
-        ExportFullBackupMenuItem.Header = $"Complete Backup (Actions & Settings) ({folderCount} folders, {actionCount} actions)";
-        ExportTreeItemsMenuItem.Header = $"All Actions & Folders Only ({folderCount} folders, {actionCount} actions)";
+        if (ExportFullBackupMenuItem != null)
+        {
+            ExportFullBackupMenuItem.Header = $"Complete Backup (Actions & Settings) ({folderCount} folders, {actionCount} actions)";
+        }
+        if (ExportTreeItemsMenuItem != null)
+        {
+            ExportTreeItemsMenuItem.Header = $"All Actions & Folders Only ({folderCount} folders, {actionCount} actions)";
+        }
     }
 
     private void RetentionDaysCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -752,6 +1151,12 @@ public partial class ApplicationSettingsWindow : Window
 
     private async void SaveSettingsBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (!IsDirty) return;
+        await SaveSettingsCoreAsync();
+    }
+
+    private async System.Threading.Tasks.Task<bool> SaveSettingsCoreAsync()
+    {
         try
         {
             var openSettingsHotkey = OpenSettingsHotkeyRecorder.Binding;
@@ -765,10 +1170,10 @@ public partial class ApplicationSettingsWindow : Window
             var clipHotkey = GlobalClipboardHotkeyRecorder?.Binding ?? ClipboardHotkeyRecorder.Binding;
 
             var validation = HotkeyRegistryValidator.ValidateApplicationHotkeys(
-                openSettingsHotkey, 
-                cmdPaletteHotkey, 
-                _allItems, 
-                cheatSheetHotkey, 
+                openSettingsHotkey,
+                cmdPaletteHotkey,
+                _allItems,
+                cheatSheetHotkey,
                 clipHotkey,
                 cmdAppHotkey,
                 cmdSnippetHotkey,
@@ -779,73 +1184,12 @@ public partial class ApplicationSettingsWindow : Window
             {
                 CheckHotkeyConflicts();
                 ModernMessageDialog.ShowAlert(this, "Shortcut Conflict", validation.ErrorMessage ?? "A shortcut conflict was detected.", ModernDialogType.Error);
-                return;
+                return false;
             }
 
-            int recycleDays = 30;
-            if (NeverDeleteRecycleCheck.IsChecked == true)
-            {
-                recycleDays = 0;
-            }
-            else if (int.TryParse(RecycleRetentionDaysInput.Text.Trim(), out int parsedDays))
-            {
-                recycleDays = Math.Clamp(parsedDays, 1, 3650);
-            }
+            _currentSettings = CaptureSettingsFromUi(_currentSettings);
 
-            var level = LogLevelCombo.SelectedIndex switch
-            {
-                0 => LogLevelOption.Verbose,
-                1 => LogLevelOption.Debug,
-                2 => LogLevelOption.Information,
-                3 => LogLevelOption.Warning,
-                4 => LogLevelOption.Error,
-                5 => LogLevelOption.Fatal,
-                _ => LogLevelOption.Information
-            };
-
-            var retentionDays = GetSelectedRetentionDays();
-            var splitThresholdMb = GetSelectedLogSplitThreshold();
-            var themePref = ThemeCombo.SelectedIndex switch
-            {
-                0 => ThemePreference.System,
-                1 => ThemePreference.Dark,
-                2 => ThemePreference.Light,
-                _ => ThemePreference.System
-            };
-
-            bool runStartup = RunAtStartupCheck.IsChecked == true;
-            bool startMinimized = StartMinimizedCheck.IsChecked == true;
-            bool hideOnTarget = HideWindowOnTargetCheck.IsChecked == true;
-
-            _currentSettings.LogLevel = level;
-            _currentSettings.LogRetentionDays = retentionDays;
-            _currentSettings.LogSplitThresholdMb = splitThresholdMb;
-            _currentSettings.Theme = themePref;
-            var accentChoice = GetSelectedAccentChoice();
-            _currentSettings.AccentColor = accentChoice;
-            _currentSettings.CustomAccentHex = _currentCustomHex;
-            bool runAsAdmin = RunAsAdminStartupCheck.IsChecked == true;
-            _currentSettings.RunAtStartup = runStartup;
-            _currentSettings.RunAsAdminAtStartup = runAsAdmin;
-            _currentSettings.StartMinimized = startMinimized;
-            _currentSettings.HideOnTargetWindow = hideOnTarget;
-            _currentSettings.ShowSuccessToasts = ShowSuccessToastsCheck.IsChecked == true;
-            _currentSettings.ToastPlacement = ToastPlacementCombo.SelectedIndex == 1 
-                ? ToastMonitorPlacement.ActiveMonitor 
-                : ToastMonitorPlacement.PrimaryMonitor;
-            _currentSettings.WindowPlacement = WindowPlacementCombo.SelectedIndex switch
-            {
-                0 => WindowStartupPlacement.RememberLast,
-                1 => WindowStartupPlacement.PrimaryDisplay,
-                2 => WindowStartupPlacement.CursorDisplay,
-                _ => WindowStartupPlacement.RememberLast
-            };
-            _currentSettings.ValidateShortcutsOnStartup = ValidateOnStartupCheck.IsChecked == true;
-            _currentSettings.ConfirmRevertChanges = ConfirmRevertChangesCheck.IsChecked == true;
-
-            bool enableExplorerMenu = EnableExplorerMenuCheck.IsChecked == true;
-            _currentSettings.EnableExplorerContextMenu = enableExplorerMenu;
-            _currentSettings.CleanupHostIntegrationOnExit = CleanupHostIntegrationOnExitCheck.IsChecked == true;
+            bool enableExplorerMenu = _currentSettings.EnableExplorerContextMenu;
             if (enableExplorerMenu)
             {
                 ExplorerContextMenuHelper.Register(isPortable: _pathsService?.IsPortable ?? false);
@@ -857,144 +1201,88 @@ public partial class ApplicationSettingsWindow : Window
             _savedExplorerMenuEnabled = ExplorerContextMenuHelper.IsRegistered();
             UpdateExplorerMenuStatusBadge();
 
-            _currentSettings.OpenSettingsHotkey = openSettingsHotkey;
-            _currentSettings.CommandPaletteHotkey = cmdPaletteHotkey;
-            _currentSettings.CommandPaletteAppHotkey = cmdAppHotkey;
-            _currentSettings.CommandPaletteSnippetHotkey = cmdSnippetHotkey;
-            _currentSettings.CommandPaletteWorkflowHotkey = cmdWorkflowHotkey;
-            _currentSettings.CommandPaletteFolderHotkey = cmdFolderHotkey;
-            _currentSettings.CommandPaletteServiceHotkey = cmdServiceHotkey;
-            _currentSettings.CheatSheetHotkey = cheatSheetHotkey;
-            _currentSettings.ShowSnippetKeywordsInCommandPalette = ShowSnippetKeywordsInCommandPaletteCheck.IsChecked == true;
-            _currentSettings.CommandPalettePinnedDefault = CommandPalettePinnedDefaultCheck.IsChecked == true;
-            _currentSettings.CommandPaletteIncludeClipboardInAll = CommandPaletteIncludeClipboardInAllCheck.IsChecked == true;
-            if (CommandPaletteMaxClipboardResultsCombo.SelectedItem is ComboBoxItem maxClipItem && int.TryParse(maxClipItem.Tag?.ToString(), out int maxClipVal))
-            {
-                _currentSettings.CommandPaletteMaxClipboardResultsInAll = maxClipVal;
-            }
-            _currentSettings.CommandPaletteIncludeServicesInAll = CommandPaletteIncludeServicesInAllCheck.IsChecked == true;
-            if (CommandPaletteMaxServicesResultsCombo.SelectedItem is ComboBoxItem maxSvcItem && int.TryParse(maxSvcItem.Tag?.ToString(), out int maxSvcVal))
-            {
-                _currentSettings.CommandPaletteMaxServiceResultsInAll = maxSvcVal;
-            }
-            _currentSettings.EnableBackdropEffects = EnableBackdropEffectsCheck.IsChecked == true;
-            _currentSettings.EnableUiAnimations = EnableUiAnimationsCheck.IsChecked == true;
-            _currentSettings.RecycleBinRetentionDays = recycleDays;
-
-            // Abbreviation Expander settings
-            _currentSettings.EnableAbbreviationExpander = EnableAbbreviationExpanderCheck.IsChecked == true;
-            _currentSettings.AbbreviationCaseSensitive = AbbreviationCaseSensitiveCheck.IsChecked == true;
-            _currentSettings.AbbreviationSuppressInFullScreenGames = AbbreviationSuppressInFullScreenGamesCheck.IsChecked == true;
-            _currentSettings.AbbreviationGlobalExcludedProcesses = AbbreviationGlobalExcludedProcessesBox.Text
-                .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            _currentSettings.EnableAbbreviationSoundFeedback = EnableAbbreviationSoundFeedbackCheck.IsChecked == true;
-            _currentSettings.AbbreviationSound = AbbreviationSoundProfileCombo.SelectedIndex switch
-            {
-                1 => AbbreviationSoundProfile.SoftChime,
-                2 => AbbreviationSoundProfile.ModernBlip,
-                _ => AbbreviationSoundProfile.SubtleClick
-            };
-            _currentSettings.EnableAbbreviationVisualFeedback = EnableAbbreviationVisualFeedbackCheck.IsChecked == true;
-
-            // Update settings
-            _currentSettings.UpdateFrequency = UpdateFrequencyCombo.SelectedIndex switch
-            {
-                0 => UpdateCheckFrequency.OnStartup,
-                1 => UpdateCheckFrequency.Daily,
-                2 => UpdateCheckFrequency.Weekly,
-                3 => UpdateCheckFrequency.Monthly,
-                4 => UpdateCheckFrequency.ManualOnly,
-                _ => UpdateCheckFrequency.Daily
-            };
-            _currentSettings.SilentInstallUpdates = SilentInstallUpdatesCheck.IsChecked == true;
-            _currentSettings.ShowUpdateDialogOnStartup = ShowUpdateDialogOnStartupCheck.IsChecked == true;
-            _currentSettings.IncludePreReleases = IncludePreReleasesCheck.IsChecked == true;
-
-            // Clipboard history settings
-            _currentSettings.EnableClipboardHistory = EnableClipboardHistoryCheck.IsChecked == true;
-            _currentSettings.ClipboardHotkey = clipHotkey;
-            if (ClipboardMaxItemsCombo.SelectedItem is ComboBoxItem maxItem && int.TryParse(maxItem.Tag?.ToString(), out int maxVal))
-            {
-                _currentSettings.ClipboardMaxItems = maxVal;
-            }
-            if (ClipboardRetentionDaysCombo.SelectedItem is ComboBoxItem retItem && int.TryParse(retItem.Tag?.ToString(), out int retVal))
-            {
-                _currentSettings.ClipboardRetentionDays = retVal;
-            }
-            if (ClipboardMaxItemSizeCombo.SelectedItem is ComboBoxItem sizeItem && int.TryParse(sizeItem.Tag?.ToString(), out int sizeVal))
-            {
-                _currentSettings.ClipboardMaxItemSizeMb = sizeVal;
-            }
-            _clipboardService?.ReloadSettings();
-
-            // Generator defaults
-            _currentSettings.DefaultPasswordLength = (int)Math.Clamp(PasswordLengthSlider.Value, 4, 256);
-            _currentSettings.DefaultPasswordIncludeUppercase = PasswordIncludeUppercaseCheck.IsChecked == true;
-            _currentSettings.DefaultPasswordIncludeLowercase = PasswordIncludeLowercaseCheck.IsChecked == true;
-            _currentSettings.DefaultPasswordIncludeDigits = PasswordIncludeDigitsCheck.IsChecked == true;
-            _currentSettings.DefaultPasswordIncludeSpecial = PasswordIncludeSpecialCheck.IsChecked == true;
-            _currentSettings.DefaultPasswordExcludeAmbiguous = PasswordExcludeAmbiguousCheck.IsChecked == true;
-
-            _currentSettings.DefaultPassphraseWordCount = (int)Math.Clamp(PassphraseWordCountSlider.Value, 2, 12);
-            if (PassphraseSeparatorCombo.SelectedItem is ComboBoxItem sepItem &&
-                Enum.TryParse<PassphraseSeparatorOption>(sepItem.Tag?.ToString(), out var sepOpt))
-            {
-                _currentSettings.DefaultPassphraseSeparator = sepOpt;
-            }
-            _currentSettings.DefaultPassphraseCapitalize = PassphraseCapitalizeCheck.IsChecked == true;
-            _currentSettings.DefaultPassphraseIncludeNumber = PassphraseIncludeNumberCheck.IsChecked == true;
-            if (PassphraseLeetModeCombo.SelectedItem is ComboBoxItem leetItem &&
-                Enum.TryParse<PassphraseLeetMode>(leetItem.Tag?.ToString(), out var leetMode))
-            {
-                _currentSettings.DefaultPassphraseLeetMode = leetMode;
-            }
-            if (PassphraseLeetIntensityCombo.SelectedItem is ComboBoxItem intItem &&
-                Enum.TryParse<PassphraseLeetIntensity>(intItem.Tag?.ToString(), out var leetIntensity))
-            {
-                _currentSettings.DefaultPassphraseLeetIntensity = leetIntensity;
-            }
-
-            if (GuidFormatCombo.SelectedItem is ComboBoxItem guidItem &&
-                Enum.TryParse<GuidFormatOption>(guidItem.Tag?.ToString(), out var guidFmt))
-            {
-                _currentSettings.DefaultGuidFormat = guidFmt;
-            }
-
-            _currentSettings.GeneratorCandidateCount = (int)Math.Clamp(GeneratorCandidateCountSlider.Value, 1, 25);
-
             // 1. Persist to appsettings.json
             await _repository.SaveSettingsAsync(_currentSettings);
             (Application.Current as App)?.UpdateCachedSettings(_currentSettings);
+            _clipboardService?.ReloadSettings();
 
             // 2. Dynamically apply log level at runtime without app restart
-            _logManagerService.UpdateLogLevel(level);
+            _logManagerService.UpdateLogLevel(_currentSettings.LogLevel);
 
             // 3. Apply theme and accent preference immediately
-            ThemeManager.ApplyPreference(themePref);
-            ThemeManager.ApplyAccentColor(accentChoice, _currentCustomHex);
+            ThemeManager.ApplyPreference(_currentSettings.Theme);
+            ThemeManager.ApplyAccentColor(_currentSettings.AccentColor, _currentSettings.CustomAccentHex);
             _settingsSaved = true;
 
-            // 4. Configure Windows Startup Registry Key / Task Scheduler
-            SetRunAtStartup(runStartup, runAsAdmin, startMinimized);
+            // 4. Configure Windows Startup Registry Key / Task Scheduler only when startup settings changed
+            if (ShouldUpdateStartupRegistration(
+                    _initialRunAtStartup, _initialRunAsAdminAtStartup, _initialStartMinimized,
+                    _currentSettings.RunAtStartup, _currentSettings.RunAsAdminAtStartup, _currentSettings.StartMinimized))
+            {
+                SetRunAtStartup(_currentSettings.RunAtStartup, _currentSettings.RunAsAdminAtStartup, _currentSettings.StartMinimized);
+            }
+
+            CaptureBaselineSnapshot();
 
             Logger.Information("Application settings successfully updated. LogLevel={LogLevel}, RetentionDays={RetentionDays}, SplitThreshold={SplitThreshold}MB, Theme={Theme}, Startup={Startup}, RecycleDays={RecycleDays}",
-                level, retentionDays, splitThresholdMb, themePref, runStartup, recycleDays);
+                _currentSettings.LogLevel, _currentSettings.LogRetentionDays, _currentSettings.LogSplitThresholdMb, _currentSettings.Theme, _currentSettings.RunAtStartup, _currentSettings.RecycleBinRetentionDays);
 
+            _allowCloseWithoutPrompt = true;
             DialogResult = true;
             Close();
+            return true;
         }
         catch (Exception ex)
         {
             Logger.Error(ex, "Failed to save application settings.");
             ModernMessageDialog.ShowAlert(this, "Settings Error", $"Failed to save application settings: {ex.Message}", ModernDialogType.Error);
+            return false;
         }
+    }
+
+    private async void RevertSettingsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsDirty) return;
+
+        if (_baselineSettings.ConfirmRevertChanges)
+        {
+            var dialog = new ConfirmationDialog(
+                "Are you sure you want to revert all unsaved changes in Application Settings? Unsaved modifications will be permanently lost.",
+                "Revert Unsaved Changes",
+                "Revert Changes",
+                "Keep Editing",
+                showDoNotAskAgain: true)
+            {
+                Owner = this
+            };
+
+            if (dialog.ShowDialog() != true || !dialog.Confirmed)
+            {
+                return;
+            }
+
+            if (dialog.DoNotAskAgain)
+            {
+                _baselineSettings.ConfirmRevertChanges = false;
+                _currentSettings.ConfirmRevertChanges = false;
+                await _repository.SaveSettingsAsync(_baselineSettings);
+                (Application.Current as App)?.UpdateCachedSettings(_baselineSettings);
+            }
+        }
+
+        _currentSettings = _baselineSettings.Clone();
+        PopulateUiFromSettings(_baselineSettings, useLiveStartupState: false);
+        RestoreInitialAppearancePreview();
+
+        _baselineSnapshotJson = ComputeSettingsSnapshot(CaptureSettingsFromUi(_baselineSettings));
+        SetDirtyState(false);
+        SettingsStatusText.Text = "Reverted unsaved changes.";
     }
 
     private void EnableExplorerMenuCheck_Click(object sender, RoutedEventArgs e)
     {
         UpdateExplorerMenuStatusBadge();
+        UpdateDirtyState();
     }
 
     private void UpdateExplorerMenuStatusBadge()
@@ -1113,6 +1401,7 @@ public partial class ApplicationSettingsWindow : Window
 
     private void ExportBackupBtn_Click(object sender, RoutedEventArgs e)
     {
+        UpdateBackupCardUI();
         if (ExportBackupContextMenu != null)
         {
             ExportBackupContextMenu.PlacementTarget = ExportBackupBtn;
@@ -1320,13 +1609,41 @@ public partial class ApplicationSettingsWindow : Window
 
     private void CancelBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (!_settingsSaved)
-        {
-            ThemeManager.ApplyPreference(_initialTheme);
-            ThemeManager.ApplyAccentColor(_initialAccent, _initialCustomHex);
-        }
-        DialogResult = false;
         Close();
+    }
+
+    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_allowCloseWithoutPrompt || !IsDirty)
+        {
+            if (!_settingsSaved)
+            {
+                RestoreInitialAppearancePreview();
+            }
+            return;
+        }
+
+        var choice = ModernMessageDialog.ShowUnsavedChangesDialog(
+            this,
+            "Application Settings",
+            "You have unsaved changes in Application Settings.\n\nWhat would you like to do before closing?");
+
+        switch (choice)
+        {
+            case SavePromptChoice.Cancel:
+                e.Cancel = true;
+                break;
+
+            case SavePromptChoice.Discard:
+                RestoreInitialAppearancePreview();
+                _allowCloseWithoutPrompt = true;
+                break;
+
+            case SavePromptChoice.Save:
+                e.Cancel = true;
+                _ = SaveSettingsCoreAsync();
+                break;
+        }
     }
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
@@ -1339,6 +1656,27 @@ public partial class ApplicationSettingsWindow : Window
             return;
         }
 
+        if ((Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) == System.Windows.Input.ModifierKeys.Control && e.Key == Key.S)
+        {
+            if (IsDirty)
+            {
+                e.Handled = true;
+                _ = SaveSettingsCoreAsync();
+            }
+            return;
+        }
+
+        if ((Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Alt) == System.Windows.Input.ModifierKeys.Alt &&
+            (e.Key == Key.Left || (e.Key == Key.System && e.SystemKey == Key.Left)))
+        {
+            if (_currentSearchResults.Count > 0 && SearchResultsListPanel.Visibility != Visibility.Visible)
+            {
+                ShowActiveSearchResults();
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (e.Key == Key.Escape)
         {
             if (!string.IsNullOrWhiteSpace(SearchSettingsBox.Text))
@@ -1348,10 +1686,22 @@ public partial class ApplicationSettingsWindow : Window
                 return;
             }
 
-            DialogResult = false;
-            Close();
             e.Handled = true;
+            Close();
         }
+    }
+
+    internal static bool ShouldUpdateStartupRegistration(
+        bool initialRunAtStartup,
+        bool initialRunAsAdmin,
+        bool initialStartMinimized,
+        bool newRunAtStartup,
+        bool newRunAsAdmin,
+        bool newStartMinimized)
+    {
+        return initialRunAtStartup != newRunAtStartup
+            || initialRunAsAdmin != newRunAsAdmin
+            || initialStartMinimized != newStartMinimized;
     }
 
     private static bool IsRunAtStartupConfigured()
@@ -1603,6 +1953,10 @@ public partial class ApplicationSettingsWindow : Window
             updateDlg.ShowDialog();
 
             _currentSettings = await _repository.LoadSettingsAsync();
+            _baselineSettings.IgnoredUpdateVersion = _currentSettings.IgnoredUpdateVersion;
+            _baselineSettings.LastUpdateCheckUtc = _currentSettings.LastUpdateCheckUtc;
+            _baselineSettings.LastVersionFound = _currentSettings.LastVersionFound;
+            _baselineSnapshotJson = ComputeSettingsSnapshot(CaptureSettingsFromUi(_baselineSettings));
             PopulateUpdateSettingsUI();
             return;
         }
@@ -1621,7 +1975,9 @@ public partial class ApplicationSettingsWindow : Window
         try
         {
             _currentSettings.IgnoredUpdateVersion = null;
+            _baselineSettings.IgnoredUpdateVersion = null;
             await _repository.SaveSettingsAsync(_currentSettings);
+            _baselineSnapshotJson = ComputeSettingsSnapshot(CaptureSettingsFromUi(_baselineSettings));
             RefreshIgnoredVersionUI();
             SettingsStatusText.Text = "Ignored version reset.";
         }
@@ -1651,6 +2007,16 @@ public partial class ApplicationSettingsWindow : Window
                 _ => SettingsCategory.Appearance
             };
 
+            if (_currentSearchResults.Count > 0)
+            {
+                var topMatch = _currentSearchResults.FirstOrDefault(r => r.Entry.Category == category)?.Entry;
+                if (topMatch != null)
+                {
+                    NavigateToSearchEntry(topMatch);
+                    return;
+                }
+            }
+
             if (!string.IsNullOrEmpty(SearchSettingsBox.Text))
             {
                 SearchSettingsBox.Text = string.Empty;
@@ -1660,9 +2026,23 @@ public partial class ApplicationSettingsWindow : Window
         }
     }
 
-    private void SelectCategory(SettingsCategory category)
+    private void SelectCategory(SettingsCategory category, bool preserveSearchFilter = false)
     {
         _selectedCategory = category;
+
+        if (preserveSearchFilter && _currentSearchResults.Count > 0)
+        {
+            if (SearchResultsListPanel != null) SearchResultsListPanel.Visibility = Visibility.Collapsed;
+            if (BackToSearchResultsBtn != null)
+            {
+                BackToSearchResultsBtn.Content = FormatBackToSearchResultsLabel(_currentSearchResults.Count);
+                BackToSearchResultsBtn.Visibility = Visibility.Visible;
+            }
+        }
+        else
+        {
+            ResetSidebarFilter();
+        }
 
         // Update sidebar nav tags for accent styling
         NavAppearanceBtn.Tag = category == SettingsCategory.Appearance ? "Selected" : null;
@@ -1687,6 +2067,7 @@ public partial class ApplicationSettingsWindow : Window
         CategoryGeneratorsPanel.Visibility = category == SettingsCategory.Generators ? Visibility.Visible : Visibility.Collapsed;
 
         NoSearchResultsPanel.Visibility = Visibility.Collapsed;
+        SettingsContentScrollViewer?.ScrollToTop();
 
         // Update breadcrumb and contextual subtitle
         switch (category)
@@ -1714,6 +2095,7 @@ public partial class ApplicationSettingsWindow : Window
             case SettingsCategory.Data:
                 CategoryBreadcrumbText.Text = "Settings > Backup & Data Management";
                 CategorySubtitleText.Text = "Export and import your TriggerPoint actions, folders, and application settings";
+                UpdateBackupCardUI();
                 break;
             case SettingsCategory.Productivity:
                 CategoryBreadcrumbText.Text = "Settings > Productivity & Statistics";
@@ -1749,6 +2131,12 @@ public partial class ApplicationSettingsWindow : Window
         }
     }
 
+    private void SearchBoxBorder_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ClearSearchBtn?.IsMouseOver == true) return;
+        SearchSettingsBox.Focus();
+    }
+
     private void ClearSearchBtn_Click(object sender, RoutedEventArgs e)
     {
         SearchSettingsBox.Text = string.Empty;
@@ -1757,52 +2145,238 @@ public partial class ApplicationSettingsWindow : Window
 
     private void SearchSettingsBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if ((Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Alt) == System.Windows.Input.ModifierKeys.Alt &&
+            (e.Key == Key.Left || (e.Key == Key.System && e.SystemKey == Key.Left)))
+        {
+            if (_currentSearchResults.Count > 0 && SearchResultsListPanel.Visibility != Visibility.Visible)
+            {
+                ShowActiveSearchResults();
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (e.Key == Key.Escape)
         {
             SearchSettingsBox.Text = string.Empty;
             e.Handled = true;
         }
+        else if (e.Key == Key.Enter && _currentSearchResults.Count > 0)
+        {
+            NavigateToSearchEntry(_currentSearchResults[0].Entry);
+            e.Handled = true;
+        }
         else if (e.Key == Key.Down)
         {
-            NavAppearanceBtn.Focus();
+            if (_currentSearchResults.Count > 0)
+            {
+                if (SearchResultsListPanel.Visibility != Visibility.Visible)
+                {
+                    ShowActiveSearchResults();
+                }
+
+                if (SearchResultsListBox.Items.Count > 0)
+                {
+                    SearchResultsListBox.SelectedIndex = 0;
+                    SearchResultsListBox.Focus();
+                    if (SearchResultsListBox.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem firstItem)
+                    {
+                        firstItem.Focus();
+                    }
+                }
+            }
+            else
+            {
+                NavAppearanceBtn.Focus();
+            }
             e.Handled = true;
         }
     }
 
-    internal static readonly Dictionary<SettingsCategory, string[]> CategoryKeywords = new()
-    {
-        [SettingsCategory.Appearance] = ["appearance", "theme", "dark", "light", "system default", "mica", "acrylic", "material", "transparency", "translucent", "animation", "animations", "micro-transitions", "visual", "look", "accent", "color", "swatch", "indigo", "violet", "blue", "green", "orange", "crimson", "windows accent"],
-        [SettingsCategory.Shortcuts] = ["shortcut", "shortcuts", "hotkey", "hotkeys", "global", "action manager", "command palette", "cheat sheet", "hud", "overlay", "conflict", "key", "recorder", "abbreviation", "abbreviations", "expander", "expansion", "text expansion", "auto-expand", "snippet expander", "pin", "pinned", "window pin", "tab", "tabs", "filter", "filters", "services", "apps", "snippets", "workflows", "folders"],
-        [SettingsCategory.System] = ["system", "startup", "login", "windows", "minimized", "tray", "system tray", "hide window", "crosshair", "targeting", "toast", "toasts", "notification", "notifications", "monitor", "display", "active monitor", "primary monitor", "screen", "location", "placement", "validate", "path", "revert", "confirm", "unsaved", "explorer", "context menu", "right-click", "add to triggerpoint", "shell", "admin", "administrator", "elevation", "elevate", "uac", "restart", "reboot"],
-        [SettingsCategory.Logging] = ["serilog", "log", "logs", "logging", "diagnostics", "minimum log level", "retention", "days", "split", "threshold", "mb", "folder", "open logs", "verbose", "debug", "information", "warning", "error", "fatal"],
-        [SettingsCategory.Updates] = ["update", "updates", "maintenance", "check for updates", "version", "latest", "frequency", "startup", "daily", "weekly", "monthly", "manual", "silent install", "restart", "pre-release", "beta", "preview", "ignored", "ignore", "release"],
-        [SettingsCategory.Data] = ["backup", "data", "management", "recycle", "recycle bin", "retention", "purge", "empty", "delete", "telemetry", "export", "import", "restore", "json", "actions", "folders"],
-        [SettingsCategory.Productivity] = ["productivity", "savings", "stats", "statistics", "keystrokes", "hours", "saved", "roi", "wpm", "speed", "analytics", "dashboard", "expansions", "volume"],
-        [SettingsCategory.Clipboard] = ["clipboard", "clip", "history", "paste", "copy", "retention", "images", "purge", "storage", "clips", "unformatted"],
-        [SettingsCategory.Generators] = ["generator", "generators", "guid", "uuid", "password", "passphrase", "phrase", "diceware", "pin", "hash", "sha256", "md5", "leetspeak", "1337", "random", "dice", "lorem", "candidate", "candidates", "batch"]
-    };
+    internal static IReadOnlyDictionary<SettingsCategory, string[]> CategoryKeywords { get; } =
+        SettingsSearchIndex.Entries
+            .GroupBy(e => e.Category)
+            .ToDictionary(
+                g => g.Key,
+                g => g.SelectMany(e => e.Keywords)
+                      .Distinct(StringComparer.OrdinalIgnoreCase)
+                      .ToArray());
 
     internal static bool MatchesCategory(SettingsCategory cat, string query)
     {
         if (string.IsNullOrWhiteSpace(query)) return true;
-        string lowerQuery = query.Trim().ToLowerInvariant();
-        if (CategoryKeywords.TryGetValue(cat, out var words))
+        return SettingsSearchIndex.Search(query).Any(r => r.Entry.Category == cat);
+    }
+
+    private void ResetSidebarFilter()
+    {
+        _currentSearchResults = [];
+        if (SearchResultsListPanel != null) SearchResultsListPanel.Visibility = Visibility.Collapsed;
+        if (SearchResultsListBox != null) SearchResultsListBox.ItemsSource = null;
+        if (BackToSearchResultsBtn != null) BackToSearchResultsBtn.Visibility = Visibility.Collapsed;
+
+        Button[] allNavButtons =
+        [
+            NavAppearanceBtn, NavSystemBtn,
+            NavShortcutsBtn, NavClipboardBtn, NavGeneratorsBtn,
+            NavProductivityBtn,
+            NavDataBtn, NavUpdatesBtn, NavLoggingBtn
+        ];
+        foreach (var btn in allNavButtons)
         {
-            foreach (var word in words)
-            {
-                if (word.Contains(lowerQuery, StringComparison.OrdinalIgnoreCase) ||
-                    lowerQuery.Contains(word, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
+            if (btn != null) btn.Visibility = Visibility.Visible;
         }
-        return false;
+
+        FrameworkElement?[] groupHeaders =
+        [
+            NavGroupGeneralHeader, NavGroupFeaturesHeader, NavGroupInsightsHeader, NavGroupMaintenanceHeader
+        ];
+        foreach (var header in groupHeaders)
+        {
+            if (header != null) header.Visibility = Visibility.Visible;
+        }
+
+        Border?[] badges =
+        [
+            NavAppearanceMatchBadge, NavSystemMatchBadge,
+            NavShortcutsMatchBadge, NavClipboardMatchBadge, NavGeneratorsMatchBadge,
+            NavProductivityMatchBadge,
+            NavDataMatchBadge, NavUpdatesMatchBadge, NavLoggingMatchBadge
+        ];
+        foreach (var badge in badges)
+        {
+            if (badge != null) badge.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void FilterSettings(string query)
     {
-        // Clear selection tag on sidebar buttons while search is active
+        ClearActiveHighlight();
+        if (BackToSearchResultsBtn != null) BackToSearchResultsBtn.Visibility = Visibility.Collapsed;
+        SettingsContentScrollViewer?.ScrollToTop();
+
+        _currentSearchResults = SettingsSearchIndex.Search(query);
+        var counts = SettingsSearchIndex.CountByCategory(_currentSearchResults);
+
+        // Hide category content panels while showing exact clickable search results
+        CategoryAppearancePanel.Visibility = Visibility.Collapsed;
+        CategoryShortcutsPanel.Visibility = Visibility.Collapsed;
+        CategorySystemPanel.Visibility = Visibility.Collapsed;
+        CategoryLoggingPanel.Visibility = Visibility.Collapsed;
+        CategoryUpdatesPanel.Visibility = Visibility.Collapsed;
+        CategoryDataPanel.Visibility = Visibility.Collapsed;
+        CategoryProductivityPanel.Visibility = Visibility.Collapsed;
+        CategoryClipboardPanel.Visibility = Visibility.Collapsed;
+        CategoryGeneratorsPanel.Visibility = Visibility.Collapsed;
+
+        void UpdateNavItem(SettingsCategory category, Button navBtn, Border matchBadge, TextBlock countText)
+        {
+            navBtn.Tag = null;
+            int count = counts.GetValueOrDefault(category, 0);
+            navBtn.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            matchBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            countText.Text = count.ToString();
+        }
+
+        UpdateNavItem(SettingsCategory.Appearance, NavAppearanceBtn, NavAppearanceMatchBadge, NavAppearanceMatchCountText);
+        UpdateNavItem(SettingsCategory.System, NavSystemBtn, NavSystemMatchBadge, NavSystemMatchCountText);
+        UpdateNavItem(SettingsCategory.Shortcuts, NavShortcutsBtn, NavShortcutsMatchBadge, NavShortcutsMatchCountText);
+        UpdateNavItem(SettingsCategory.Clipboard, NavClipboardBtn, NavClipboardMatchBadge, NavClipboardMatchCountText);
+        UpdateNavItem(SettingsCategory.Generators, NavGeneratorsBtn, NavGeneratorsMatchBadge, NavGeneratorsMatchCountText);
+        UpdateNavItem(SettingsCategory.Productivity, NavProductivityBtn, NavProductivityMatchBadge, NavProductivityMatchCountText);
+        UpdateNavItem(SettingsCategory.Data, NavDataBtn, NavDataMatchBadge, NavDataMatchCountText);
+        UpdateNavItem(SettingsCategory.Updates, NavUpdatesBtn, NavUpdatesMatchBadge, NavUpdatesMatchCountText);
+        UpdateNavItem(SettingsCategory.Logging, NavLoggingBtn, NavLoggingMatchBadge, NavLoggingMatchCountText);
+
+        NavGroupGeneralHeader.Visibility = (NavAppearanceBtn.Visibility == Visibility.Visible || NavSystemBtn.Visibility == Visibility.Visible)
+            ? Visibility.Visible : Visibility.Collapsed;
+        NavGroupFeaturesHeader.Visibility = (NavShortcutsBtn.Visibility == Visibility.Visible || NavClipboardBtn.Visibility == Visibility.Visible || NavGeneratorsBtn.Visibility == Visibility.Visible)
+            ? Visibility.Visible : Visibility.Collapsed;
+        NavGroupInsightsHeader.Visibility = NavProductivityBtn.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
+        NavGroupMaintenanceHeader.Visibility = (NavDataBtn.Visibility == Visibility.Visible || NavUpdatesBtn.Visibility == Visibility.Visible || NavLoggingBtn.Visibility == Visibility.Visible)
+            ? Visibility.Visible : Visibility.Collapsed;
+
+        if (_currentSearchResults.Count == 0)
+        {
+            SearchResultsListPanel.Visibility = Visibility.Collapsed;
+            SearchResultsListBox.ItemsSource = null;
+            NoSearchResultsPanel.Visibility = Visibility.Visible;
+            NoSearchQueryText.Text = $"No settings match \"{query}\"";
+            CategoryBreadcrumbText.Text = "Search Results (0 matches)";
+            CategorySubtitleText.Text = "Try a different keyword or clear the search filter";
+        }
+        else
+        {
+            NoSearchResultsPanel.Visibility = Visibility.Collapsed;
+            SearchResultsListBox.ItemsSource = _currentSearchResults;
+            SearchResultsListPanel.Visibility = Visibility.Visible;
+            CategoryBreadcrumbText.Text = $"Search Results for \"{query}\" ({_currentSearchResults.Count} {(_currentSearchResults.Count == 1 ? "match" : "matches")} across {counts.Count} {(counts.Count == 1 ? "category" : "categories")})";
+            CategorySubtitleText.Text = "Click a setting or press Enter to jump directly to it";
+        }
+    }
+
+    private void SearchResultCard_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: SettingsSearchResult result })
+        {
+            e.Handled = true;
+            NavigateToSearchEntry(result.Entry);
+        }
+    }
+
+    private void SearchResultsListBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Space)
+        {
+            if (SearchResultsListBox.SelectedItem is SettingsSearchResult result)
+            {
+                e.Handled = true;
+                NavigateToSearchEntry(result.Entry);
+            }
+        }
+        else if (e.Key == Key.Escape)
+        {
+            SearchSettingsBox.Text = string.Empty;
+            SearchSettingsBox.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private void NavigateToSearchEntry(SettingsSearchEntry entry)
+    {
+        SelectCategory(entry.Category, preserveSearchFilter: _currentSearchResults.Count > 0);
+
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            HighlightSettingTarget(entry.TargetElementName);
+        });
+    }
+
+    internal static string FormatBackToSearchResultsLabel(int matchCount) =>
+        matchCount > 1 ? $"← Back to results ({matchCount})" : "← Back to results";
+
+    private void BackToSearchResultsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ShowActiveSearchResults();
+    }
+
+    private void ShowActiveSearchResults()
+    {
+        if (_currentSearchResults.Count == 0) return;
+
+        ClearActiveHighlight();
+
+        CategoryAppearancePanel.Visibility = Visibility.Collapsed;
+        CategoryShortcutsPanel.Visibility = Visibility.Collapsed;
+        CategorySystemPanel.Visibility = Visibility.Collapsed;
+        CategoryLoggingPanel.Visibility = Visibility.Collapsed;
+        CategoryUpdatesPanel.Visibility = Visibility.Collapsed;
+        CategoryDataPanel.Visibility = Visibility.Collapsed;
+        CategoryProductivityPanel.Visibility = Visibility.Collapsed;
+        CategoryClipboardPanel.Visibility = Visibility.Collapsed;
+        CategoryGeneratorsPanel.Visibility = Visibility.Collapsed;
+
         NavAppearanceBtn.Tag = null;
         NavShortcutsBtn.Tag = null;
         NavSystemBtn.Tag = null;
@@ -1813,62 +2387,98 @@ public partial class ApplicationSettingsWindow : Window
         NavClipboardBtn.Tag = null;
         NavGeneratorsBtn.Tag = null;
 
-        int matchCount = 0;
+        NoSearchResultsPanel.Visibility = Visibility.Collapsed;
+        BackToSearchResultsBtn.Visibility = Visibility.Collapsed;
 
-        bool matchApp = MatchesCategory(SettingsCategory.Appearance, query);
-        bool matchShort = MatchesCategory(SettingsCategory.Shortcuts, query);
-        bool matchSys = MatchesCategory(SettingsCategory.System, query);
-        bool matchLog = MatchesCategory(SettingsCategory.Logging, query);
-        bool matchUpd = MatchesCategory(SettingsCategory.Updates, query);
-        bool matchData = MatchesCategory(SettingsCategory.Data, query);
-        bool matchProd = MatchesCategory(SettingsCategory.Productivity, query);
-        bool matchClip = MatchesCategory(SettingsCategory.Clipboard, query);
-        bool matchGen = MatchesCategory(SettingsCategory.Generators, query);
+        SearchResultsListBox.ItemsSource = _currentSearchResults;
+        SearchResultsListPanel.Visibility = Visibility.Visible;
 
-        CategoryAppearancePanel.Visibility = matchApp ? Visibility.Visible : Visibility.Collapsed;
-        CategoryShortcutsPanel.Visibility = matchShort ? Visibility.Visible : Visibility.Collapsed;
-        CategorySystemPanel.Visibility = matchSys ? Visibility.Visible : Visibility.Collapsed;
-        CategoryLoggingPanel.Visibility = matchLog ? Visibility.Visible : Visibility.Collapsed;
-        CategoryUpdatesPanel.Visibility = matchUpd ? Visibility.Visible : Visibility.Collapsed;
-        CategoryDataPanel.Visibility = matchData ? Visibility.Visible : Visibility.Collapsed;
-        CategoryProductivityPanel.Visibility = matchProd ? Visibility.Visible : Visibility.Collapsed;
-        CategoryClipboardPanel.Visibility = matchClip ? Visibility.Visible : Visibility.Collapsed;
-        CategoryGeneratorsPanel.Visibility = matchGen ? Visibility.Visible : Visibility.Collapsed;
+        string query = SearchSettingsBox.Text?.Trim() ?? string.Empty;
+        var counts = SettingsSearchIndex.CountByCategory(_currentSearchResults);
+        CategoryBreadcrumbText.Text = $"Search Results for \"{query}\" ({_currentSearchResults.Count} {(_currentSearchResults.Count == 1 ? "match" : "matches")} across {counts.Count} {(counts.Count == 1 ? "category" : "categories")})";
+        CategorySubtitleText.Text = "Click a setting or press Enter to jump directly to it";
 
-        if (matchApp) matchCount++;
-        if (matchShort) matchCount++;
-        if (matchSys) matchCount++;
-        if (matchLog) matchCount++;
-        if (matchUpd) matchCount++;
-        if (matchData) matchCount++;
-        if (matchProd)
-        {
-            matchCount++;
-            RefreshProductivityUi();
-        }
-        if (matchClip)
-        {
-            matchCount++;
-            RefreshClipboardStorageText();
-        }
-        if (matchGen)
-        {
-            matchCount++;
-            UpdateGeneratorPreview();
-        }
+        SettingsContentScrollViewer?.ScrollToTop();
+    }
 
-        if (matchCount == 0)
+    private void HighlightSettingTarget(string targetElementName)
+    {
+        if (string.IsNullOrWhiteSpace(targetElementName)) return;
+
+        ClearActiveHighlight();
+
+        if (FindName(targetElementName) is not FrameworkElement target) return;
+
+        target.BringIntoView();
+
+        var layer = AdornerLayer.GetAdornerLayer(target);
+        if (layer == null) return;
+
+        var borderBrush = TryFindResource("AccentBrush") as Brush ?? Brushes.DeepSkyBlue;
+        var fillBrush = TryFindResource("AccentSubtleBrush") as Brush ?? Brushes.Transparent;
+
+        var adorner = new SettingHighlightAdorner(target, borderBrush, fillBrush);
+        layer.Add(adorner);
+        _activeHighlightAdorner = adorner;
+        _activeHighlightLayer = layer;
+
+        if (_currentSettings.EnableUiAnimations)
         {
-            NoSearchResultsPanel.Visibility = Visibility.Visible;
-            NoSearchQueryText.Text = $"No settings match \"{query}\"";
-            CategoryBreadcrumbText.Text = "Search Results (0 matches)";
-            CategorySubtitleText.Text = "Try a different keyword or clear the search filter";
+            var fade = new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(850)))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(550)
+            };
+            fade.Completed += (_, _) => ClearActiveHighlight(adorner);
+            adorner.BeginAnimation(UIElement.OpacityProperty, fade);
         }
         else
         {
-            NoSearchResultsPanel.Visibility = Visibility.Collapsed;
-            CategoryBreadcrumbText.Text = $"Search Results for \"{query}\" ({matchCount} {(matchCount == 1 ? "category" : "categories")})";
-            CategorySubtitleText.Text = "Showing matching settings categories below";
+            var timer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(1200)
+            };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                ClearActiveHighlight(adorner);
+            };
+            timer.Start();
+        }
+    }
+
+    private void ClearActiveHighlight(SettingHighlightAdorner? specific = null)
+    {
+        if (specific != null && !ReferenceEquals(specific, _activeHighlightAdorner)) return;
+
+        if (_activeHighlightAdorner != null && _activeHighlightLayer != null)
+        {
+            _activeHighlightLayer.Remove(_activeHighlightAdorner);
+        }
+        _activeHighlightAdorner = null;
+        _activeHighlightLayer = null;
+    }
+
+    private sealed class SettingHighlightAdorner : Adorner
+    {
+        private readonly Pen _borderPen;
+        private readonly Brush _fillBrush;
+
+        public SettingHighlightAdorner(UIElement adornedElement, Brush borderBrush, Brush fillBrush)
+            : base(adornedElement)
+        {
+            IsHitTestVisible = false;
+            _borderPen = new Pen(borderBrush, 2.0);
+            if (_borderPen.CanFreeze) _borderPen.Freeze();
+            _fillBrush = fillBrush;
+        }
+
+        protected override void OnRender(DrawingContext drawingContext)
+        {
+            var size = AdornedElement.RenderSize;
+            if (size.Width <= 0 || size.Height <= 0) return;
+
+            var rect = new Rect(-4, -3, size.Width + 8, size.Height + 6);
+            drawingContext.DrawRoundedRectangle(_fillBrush, _borderPen, rect, 6, 6);
         }
     }
 
@@ -1908,9 +2518,89 @@ public partial class ApplicationSettingsWindow : Window
         RefreshProductivityUi();
     }
 
+    private void TestTypingSpeedBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new TypingSpeedTestDialog { Owner = this };
+        if (dlg.ShowDialog() == true && dlg.MeasuredWpm >= TypingSpeedCalculator.MinWpm)
+        {
+            _productivityService?.SetTypingSpeedWpm(dlg.MeasuredWpm);
+            ProductivityWpmBox.Text = dlg.MeasuredWpm.ToString();
+            RefreshProductivityUi();
+            SettingsStatusText.Text = $"Typing speed calibrated to {dlg.MeasuredWpm} WPM.";
+        }
+    }
+
+    internal readonly record struct ProductivityLayoutMode(int MetricColumns, bool StackRankings);
+
+    internal static ProductivityLayoutMode ComputeProductivityLayoutMode(double contentWidth)
+    {
+        int metricColumns = contentWidth > 0 && contentWidth < 530 ? 2 : 4;
+        bool stackRankings = contentWidth > 0 && contentWidth < 500;
+        return new ProductivityLayoutMode(metricColumns, stackRankings);
+    }
+
+    private double GetSettingsContentWidth()
+    {
+        if (SettingsContentScrollViewer != null)
+        {
+            if (SettingsContentScrollViewer.ViewportWidth > 0) return SettingsContentScrollViewer.ViewportWidth;
+            if (SettingsContentScrollViewer.ActualWidth > 0) return SettingsContentScrollViewer.ActualWidth;
+        }
+        return 0;
+    }
+
+    private void SettingsContentScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        UpdateProductivityResponsiveLayout(GetSettingsContentWidth());
+    }
+
+    private void UpdateProductivityResponsiveLayout(double contentWidth)
+    {
+        if (ProductivityMetricsGrid == null || ProductivityRankingsGrid == null) return;
+
+        var mode = ComputeProductivityLayoutMode(contentWidth);
+        ProductivityMetricsGrid.Columns = mode.MetricColumns;
+
+        if (ProductivityRankingsSpacerCol != null &&
+            ProductivityRankingsRightCol != null &&
+            TopSnippetsByCountCard != null &&
+            TopSnippetsByVolumeCard != null)
+        {
+            if (mode.StackRankings)
+            {
+                ProductivityRankingsSpacerCol.Width = new GridLength(0);
+                ProductivityRankingsRightCol.Width = new GridLength(0);
+                Grid.SetRow(TopSnippetsByCountCard, 0);
+                Grid.SetColumn(TopSnippetsByCountCard, 0);
+                Grid.SetColumnSpan(TopSnippetsByCountCard, 3);
+
+                Grid.SetRow(TopSnippetsByVolumeCard, 1);
+                Grid.SetColumn(TopSnippetsByVolumeCard, 0);
+                Grid.SetColumnSpan(TopSnippetsByVolumeCard, 3);
+                TopSnippetsByVolumeCard.Margin = new Thickness(0, 10, 0, 0);
+            }
+            else
+            {
+                ProductivityRankingsSpacerCol.Width = new GridLength(10);
+                ProductivityRankingsRightCol.Width = new GridLength(1, GridUnitType.Star);
+                Grid.SetRow(TopSnippetsByCountCard, 0);
+                Grid.SetColumn(TopSnippetsByCountCard, 0);
+                Grid.SetColumnSpan(TopSnippetsByCountCard, 1);
+
+                Grid.SetRow(TopSnippetsByVolumeCard, 0);
+                Grid.SetColumn(TopSnippetsByVolumeCard, 2);
+                Grid.SetColumnSpan(TopSnippetsByVolumeCard, 1);
+                TopSnippetsByVolumeCard.Margin = new Thickness(0);
+            }
+        }
+    }
+
     private void RefreshProductivityUi()
     {
         if (CategoryProductivityPanel == null || CategoryProductivityPanel.Visibility != Visibility.Visible) return;
+
+        UpdateProductivityResponsiveLayout(GetSettingsContentWidth());
 
         var window = ProductivityTimeWindow.Today;
         if (Horizon7DaysRadio?.IsChecked == true) window = ProductivityTimeWindow.Last7Days;
@@ -2122,15 +2812,161 @@ public partial class ApplicationSettingsWindow : Window
     private void RefreshClipboardStorageText()
     {
         if (ClipboardStorageUsedText == null) return;
-        if (_clipboardService != null)
+
+        long usedBytes = _clipboardService?.GetTotalStorageBytes() ?? 0;
+        var history = _clipboardService?.GetHistory();
+        int totalClips = history?.Count ?? 0;
+        int favoriteClips = history?.Count(i => i.IsPinned) ?? 0;
+
+        int thresholdMb = ReadPresetOrCustom(
+            ClipboardMaxStorageCombo, ClipboardMaxStorageCustomInput,
+            min: 10, max: 10240, fallback: _currentSettings.ClipboardMaxTotalStorageMb);
+
+        if (thresholdMb > 0)
         {
-            long bytes = _clipboardService.GetTotalStorageBytes();
-            ClipboardStorageUsedText.Text = FormatStorageBytes(bytes);
+            long thresholdBytes = thresholdMb * 1024L * 1024L;
+            ClipboardStorageUsedText.Text = $"{FormatStorageBytes(usedBytes)} / {FormatStorageBytes(thresholdBytes)}";
+
+            if (ClipboardStorageProgressBar != null)
+            {
+                double percent = Math.Clamp((double)usedBytes / thresholdBytes * 100.0, 0.0, 100.0);
+                ClipboardStorageProgressBar.Value = percent;
+                ClipboardStorageProgressBar.Visibility = Visibility.Visible;
+
+                string brushKey = percent >= 95.0 ? "ErrorBrush"
+                                : percent >= 80.0 ? "WarningBrush"
+                                : "AccentBrush";
+                if (TryFindResource(brushKey) is Brush semanticBrush)
+                {
+                    ClipboardStorageProgressBar.Foreground = semanticBrush;
+                }
+            }
         }
         else
         {
-            ClipboardStorageUsedText.Text = "0 KB";
+            ClipboardStorageUsedText.Text = _clipboardService != null
+                ? $"{FormatStorageBytes(usedBytes)} (No limit)"
+                : "0 KB";
+
+            if (ClipboardStorageProgressBar != null)
+            {
+                ClipboardStorageProgressBar.Visibility = Visibility.Collapsed;
+            }
         }
+
+        if (ClipboardItemCountSummaryText != null)
+        {
+            ClipboardItemCountSummaryText.Text = _clipboardService != null
+                ? $"• {totalClips} {(totalClips == 1 ? "clip" : "clips")} ({favoriteClips} favorited)"
+                : string.Empty;
+        }
+    }
+
+    private static void SelectPresetOrCustom(ComboBox? combo, FrameworkElement? customPanel, TextBox? customInput, int value)
+    {
+        if (combo == null) return;
+
+        ComboBoxItem? customOption = null;
+        foreach (ComboBoxItem item in combo.Items)
+        {
+            string? tag = item.Tag?.ToString();
+            if (string.Equals(tag, "custom", StringComparison.OrdinalIgnoreCase))
+            {
+                customOption = item;
+                continue;
+            }
+
+            if (int.TryParse(tag, out int presetVal) && presetVal == value)
+            {
+                combo.SelectedItem = item;
+                if (customPanel != null) customPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+        }
+
+        if (customOption != null)
+        {
+            combo.SelectedItem = customOption;
+            if (customInput != null) customInput.Text = value.ToString();
+            if (customPanel != null) customPanel.Visibility = Visibility.Visible;
+        }
+        else if (combo.Items.Count > 0)
+        {
+            combo.SelectedIndex = 0;
+        }
+    }
+
+    private static int ReadPresetOrCustom(ComboBox? combo, TextBox? customInput, int min, int max, int fallback)
+    {
+        if (combo?.SelectedItem is ComboBoxItem item)
+        {
+            string? tag = item.Tag?.ToString();
+            if (string.Equals(tag, "custom", StringComparison.OrdinalIgnoreCase))
+            {
+                if (customInput != null && int.TryParse(customInput.Text.Trim(), out int customVal))
+                {
+                    return Math.Clamp(customVal, min, max);
+                }
+                return fallback == 0 ? min : Math.Clamp(fallback, min, max);
+            }
+
+            if (int.TryParse(tag, out int presetVal))
+            {
+                return presetVal;
+            }
+        }
+
+        return fallback;
+    }
+
+    private void ClipboardLimitCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+
+        if (ReferenceEquals(sender, ClipboardMaxItemsCombo))
+        {
+            UpdateCustomPanelVisibility(ClipboardMaxItemsCombo, ClipboardMaxItemsCustomPanel, ClipboardMaxItemsCustomInput, _currentSettings.ClipboardMaxItems, defaultCustom: 1000);
+        }
+        else if (ReferenceEquals(sender, ClipboardMaxStorageCombo))
+        {
+            UpdateCustomPanelVisibility(ClipboardMaxStorageCombo, ClipboardMaxStorageCustomPanel, ClipboardMaxStorageCustomInput, _currentSettings.ClipboardMaxTotalStorageMb, defaultCustom: 250);
+            RefreshClipboardStorageText();
+        }
+        else if (ReferenceEquals(sender, ClipboardRetentionDaysCombo))
+        {
+            UpdateCustomPanelVisibility(ClipboardRetentionDaysCombo, ClipboardRetentionDaysCustomPanel, ClipboardRetentionDaysCustomInput, _currentSettings.ClipboardRetentionDays, defaultCustom: 45);
+        }
+
+        UpdateDirtyState();
+    }
+
+    private static void UpdateCustomPanelVisibility(ComboBox? combo, FrameworkElement? customPanel, TextBox? customInput, int currentValue, int defaultCustom)
+    {
+        if (combo == null || customPanel == null) return;
+        bool isCustom = combo.SelectedItem is ComboBoxItem item &&
+                        string.Equals(item.Tag?.ToString(), "custom", StringComparison.OrdinalIgnoreCase);
+
+        customPanel.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+        if (isCustom && customInput != null && string.IsNullOrWhiteSpace(customInput.Text))
+        {
+            customInput.Text = (currentValue > 0 ? currentValue : defaultCustom).ToString();
+        }
+    }
+
+    private void ClipboardCustomLimitInput_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        if (ReferenceEquals(sender, ClipboardMaxStorageCustomInput))
+        {
+            RefreshClipboardStorageText();
+        }
+
+        UpdateDirtyState();
+    }
+
+    private void NumericOnly_PreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        e.Handled = e.Text.Any(c => !char.IsDigit(c));
     }
 
     private static string FormatStorageBytes(long bytes)
@@ -2168,42 +3004,47 @@ public partial class ApplicationSettingsWindow : Window
         PasswordLengthSlider.ValueChanged += (s, e) =>
         {
             PasswordLengthText.Text = $"{(int)PasswordLengthSlider.Value} chars";
-            UpdateGeneratorPreview();
+            UpdatePasswordPreview();
+            UpdateDirtyState();
         };
 
-        PasswordIncludeUppercaseCheck.Click += (s, e) => UpdateGeneratorPreview();
-        PasswordIncludeLowercaseCheck.Click += (s, e) => UpdateGeneratorPreview();
-        PasswordIncludeDigitsCheck.Click += (s, e) => UpdateGeneratorPreview();
-        PasswordIncludeSpecialCheck.Click += (s, e) => UpdateGeneratorPreview();
-        PasswordExcludeAmbiguousCheck.Click += (s, e) => UpdateGeneratorPreview();
+        PasswordIncludeUppercaseCheck.Click += (s, e) => { UpdatePasswordPreview(); UpdateDirtyState(); };
+        PasswordIncludeLowercaseCheck.Click += (s, e) => { UpdatePasswordPreview(); UpdateDirtyState(); };
+        PasswordIncludeDigitsCheck.Click += (s, e) => { UpdatePasswordPreview(); UpdateDirtyState(); };
+        PasswordIncludeSpecialCheck.Click += (s, e) => { UpdatePasswordPreview(); UpdateDirtyState(); };
+        PasswordExcludeAmbiguousCheck.Click += (s, e) => { UpdatePasswordPreview(); UpdateDirtyState(); };
 
         PassphraseWordCountSlider.ValueChanged += (s, e) =>
         {
             PassphraseWordCountText.Text = $"{(int)PassphraseWordCountSlider.Value} words";
-            UpdateGeneratorPreview();
+            UpdatePassphrasePreview();
+            UpdateDirtyState();
         };
 
-        PassphraseSeparatorCombo.SelectionChanged += (s, e) => UpdateGeneratorPreview();
-        PassphraseCapitalizeCheck.Click += (s, e) => UpdateGeneratorPreview();
-        PassphraseIncludeNumberCheck.Click += (s, e) => UpdateGeneratorPreview();
-        PassphraseLeetModeCombo.SelectionChanged += (s, e) => UpdateGeneratorPreview();
-        PassphraseLeetIntensityCombo.SelectionChanged += (s, e) => UpdateGeneratorPreview();
+        PassphraseSeparatorCombo.SelectionChanged += (s, e) => { UpdatePassphrasePreview(); UpdateDirtyState(); };
+        PassphraseCapitalizeCheck.Click += (s, e) => { UpdatePassphrasePreview(); UpdateDirtyState(); };
+        PassphraseIncludeNumberCheck.Click += (s, e) => { UpdatePassphrasePreview(); UpdateDirtyState(); };
+        PassphraseLeetModeCombo.SelectionChanged += (s, e) => { UpdatePassphrasePreview(); UpdateDirtyState(); };
+        PassphraseLeetIntensityCombo.SelectionChanged += (s, e) => { UpdatePassphrasePreview(); UpdateDirtyState(); };
 
-        GuidFormatCombo.SelectionChanged += (s, e) => UpdateGeneratorPreview();
+        GuidFormatCombo.SelectionChanged += (s, e) => { UpdateGuidPreview(); UpdateDirtyState(); };
         GeneratorCandidateCountSlider.ValueChanged += (s, e) =>
         {
             GeneratorCandidateCountText.Text = $"{(int)GeneratorCandidateCountSlider.Value} candidates";
+            UpdateDirtyState();
         };
-    }
-
-    private void RefreshGeneratorPreviewBtn_Click(object sender, RoutedEventArgs e)
-    {
-        UpdateGeneratorPreview();
     }
 
     private void UpdateGeneratorPreview()
     {
-        if (PreviewPasswordText == null || PreviewPassphraseText == null || PreviewGuidText == null) return;
+        UpdatePasswordPreview();
+        UpdatePassphrasePreview();
+        UpdateGuidPreview();
+    }
+
+    private void UpdatePasswordPreview()
+    {
+        if (PreviewPasswordText == null) return;
 
         try
         {
@@ -2216,7 +3057,19 @@ public partial class ApplicationSettingsWindow : Window
 
             var passConfig = new GeneratorEngine.PasswordConfig(passLen, upper, lower, digits, special, noAmbiguous);
             PreviewPasswordText.Text = GeneratorEngine.GenerateSinglePassword(passConfig);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Failed to update password preview.");
+        }
+    }
 
+    private void UpdatePassphrasePreview()
+    {
+        if (PreviewPassphraseText == null) return;
+
+        try
+        {
             int words = (int)Math.Clamp(PassphraseWordCountSlider?.Value ?? 4, 2, 12);
             var sepOpt = PassphraseSeparatorCombo?.SelectedItem is ComboBoxItem sItem && Enum.TryParse<PassphraseSeparatorOption>(sItem.Tag?.ToString(), out var s) ? s : PassphraseSeparatorOption.Hyphen;
             bool cap = PassphraseCapitalizeCheck?.IsChecked == true;
@@ -2226,14 +3079,26 @@ public partial class ApplicationSettingsWindow : Window
 
             var phraseConfig = new GeneratorEngine.PassphraseConfig(words, sepOpt, cap, num, leet, intens);
             PreviewPassphraseText.Text = GeneratorEngine.GenerateSinglePassphrase(phraseConfig);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Failed to update passphrase preview.");
+        }
+    }
 
+    private void UpdateGuidPreview()
+    {
+        if (PreviewGuidText == null) return;
+
+        try
+        {
             var guidFmt = GuidFormatCombo?.SelectedItem is ComboBoxItem gItem && Enum.TryParse<GuidFormatOption>(gItem.Tag?.ToString(), out var gf) ? gf : GuidFormatOption.StandardHyphenated;
             var rawGuid = guidFmt == GuidFormatOption.UuidV7 ? GeneratorEngine.GenerateUuidV7() : Guid.NewGuid();
             PreviewGuidText.Text = GeneratorEngine.FormatGuid(rawGuid, guidFmt);
         }
         catch (Exception ex)
         {
-            Logger.Warning(ex, "Failed to update generator preview.");
+            Logger.Warning(ex, "Failed to update GUID preview.");
         }
     }
 

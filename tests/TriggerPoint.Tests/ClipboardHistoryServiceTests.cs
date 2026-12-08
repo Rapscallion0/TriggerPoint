@@ -319,4 +319,319 @@ public class ClipboardHistoryServiceTests : IDisposable
         Assert.Equal("Clipboard History", TriggerPoint.UI.Services.TrayIconService.FormatClipboardMenuText(null));
         Assert.Equal("Clipboard History", TriggerPoint.UI.Services.TrayIconService.FormatClipboardMenuText(""));
     }
+
+    [Fact]
+    public void AppSettings_Normalize_SupportsUnlimitedAndCustomClipboardLimits()
+    {
+        var unlimited = new AppSettings
+        {
+            ClipboardMaxItems = 0,
+            ClipboardMaxTotalStorageMb = 0,
+            ClipboardRetentionDays = 0
+        };
+        unlimited.Normalize();
+
+        Assert.Equal(0, unlimited.ClipboardMaxItems);
+        Assert.Equal(0, unlimited.ClipboardMaxTotalStorageMb);
+        Assert.Equal(0, unlimited.ClipboardRetentionDays);
+
+        var validCustom = new AppSettings
+        {
+            ClipboardMaxItems = 1250,
+            ClipboardMaxTotalStorageMb = 750,
+            ClipboardRetentionDays = 365
+        };
+        validCustom.Normalize();
+
+        Assert.Equal(1250, validCustom.ClipboardMaxItems);
+        Assert.Equal(750, validCustom.ClipboardMaxTotalStorageMb);
+        Assert.Equal(365, validCustom.ClipboardRetentionDays);
+
+        var outOfBounds = new AppSettings
+        {
+            ClipboardMaxItems = 2,
+            ClipboardMaxTotalStorageMb = 4,
+            ClipboardRetentionDays = -10
+        };
+        outOfBounds.Normalize();
+
+        Assert.Equal(5, outOfBounds.ClipboardMaxItems);
+        Assert.Equal(10, outOfBounds.ClipboardMaxTotalStorageMb);
+        Assert.Equal(1, outOfBounds.ClipboardRetentionDays);
+
+        var upperBounds = new AppSettings
+        {
+            ClipboardMaxItems = 99999,
+            ClipboardMaxTotalStorageMb = 50000,
+            ClipboardRetentionDays = 5000
+        };
+        upperBounds.Normalize();
+
+        Assert.Equal(50000, upperBounds.ClipboardMaxItems);
+        Assert.Equal(10240, upperBounds.ClipboardMaxTotalStorageMb);
+        Assert.Equal(3650, upperBounds.ClipboardRetentionDays);
+    }
+
+    [Fact]
+    public async Task ClipboardHistoryService_TotalStorageThreshold_EvictsOldestUnpinnedAndPreservesFavorites()
+    {
+        var settings = new AppSettings
+        {
+            ClipboardMaxItems = 100,
+            ClipboardMaxTotalStorageMb = 10,
+            ClipboardRetentionDays = 30
+        };
+        await _configRepo.SaveSettingsAsync(settings);
+        _appPaths.EnsureDirectoriesCreated();
+
+        var service = new ClipboardHistoryService(_appPaths, _configRepo);
+
+        string CreateDummyClipFile(string name, int bytesCount)
+        {
+            string path = Path.Combine(_appPaths.ClipboardClipsDirectory, name);
+            File.WriteAllBytes(path, new byte[bytesCount]);
+            return path;
+        }
+
+        string oldPath = CreateDummyClipFile("old.png", 4_500_000);
+        string pinnedPath = CreateDummyClipFile("pinned.png", 6_000_000);
+        string midPath = CreateDummyClipFile("mid.png", 3_500_000);
+        string newPath = CreateDummyClipFile("new.png", 3_500_000);
+
+        await service.AddItemAsync(new ClipboardHistoryItem
+        {
+            Type = ClipboardItemType.Image,
+            ImagePath = oldPath,
+            ImageWidth = 100,
+            ImageHeight = 100,
+            SizeBytes = 4_500_000,
+            PreviewText = "Old Image"
+        });
+        await service.AddItemAsync(new ClipboardHistoryItem
+        {
+            Type = ClipboardItemType.Image,
+            ImagePath = pinnedPath,
+            ImageWidth = 101,
+            ImageHeight = 101,
+            SizeBytes = 6_000_000,
+            IsPinned = true,
+            PreviewText = "Favorite Image"
+        });
+        await service.AddItemAsync(new ClipboardHistoryItem
+        {
+            Type = ClipboardItemType.Image,
+            ImagePath = midPath,
+            ImageWidth = 102,
+            ImageHeight = 102,
+            SizeBytes = 3_500_000,
+            PreviewText = "Mid Image"
+        });
+        await service.AddItemAsync(new ClipboardHistoryItem
+        {
+            Type = ClipboardItemType.Image,
+            ImagePath = newPath,
+            ImageWidth = 103,
+            ImageHeight = 103,
+            SizeBytes = 3_500_000,
+            PreviewText = "New Image"
+        });
+
+        var remaining = service.GetHistory();
+        Assert.DoesNotContain(remaining, i => i.PreviewText == "Old Image");
+        Assert.False(File.Exists(oldPath));
+
+        Assert.Contains(remaining, i => i.PreviewText == "Favorite Image" && i.IsPinned);
+        Assert.True(File.Exists(pinnedPath));
+
+        Assert.Contains(remaining, i => i.PreviewText == "Mid Image");
+        Assert.Contains(remaining, i => i.PreviewText == "New Image");
+    }
+
+    [Fact]
+    public async Task ClipboardHistoryService_UnlimitedClipCount_WithStorageThreshold_EnforcesStorageOnly()
+    {
+        var settings = new AppSettings
+        {
+            ClipboardMaxItems = 0, // Unlimited clip count
+            ClipboardMaxTotalStorageMb = 10,
+            ClipboardRetentionDays = 0
+        };
+        await _configRepo.SaveSettingsAsync(settings);
+
+        var service = new ClipboardHistoryService(_appPaths, _configRepo);
+        string smallPayload = new string('A', 2048);
+
+        // Add more than legacy default (50) small clips; all should be kept while well under 10 MB
+        for (int i = 0; i < 65; i++)
+        {
+            await service.AddItemAsync(new ClipboardHistoryItem
+            {
+                Type = ClipboardItemType.PlainText,
+                PlainText = $"{i}_{smallPayload}",
+                PreviewText = $"Small #{i}",
+                SizeBytes = 2048
+            });
+        }
+
+        Assert.Equal(65, service.GetHistory().Count);
+
+        // Now add three 4 MB payloads (~12 MB + 65 small clips > 10 MB budget)
+        for (int i = 0; i < 3; i++)
+        {
+            await service.AddItemAsync(new ClipboardHistoryItem
+            {
+                Type = ClipboardItemType.PlainText,
+                PlainText = $"Large_{i}",
+                PreviewText = $"Large #{i}",
+                SizeBytes = 4_000_000
+            });
+        }
+
+        var remaining = service.GetHistory();
+        long remainingUnpinnedBytes = remaining
+            .Where(i => !i.IsPinned)
+            .Sum(ClipboardHistoryService.EstimateItemStorageBytes);
+
+        Assert.True(remainingUnpinnedBytes <= 10L * 1024L * 1024L);
+        Assert.Contains(remaining, i => i.PreviewText == "Large #2");
+        Assert.DoesNotContain(remaining, i => i.PreviewText == "Small #0");
+    }
+
+    [Fact]
+    public async Task ClipboardHistoryService_FileListItem_DoesNotCountExternalFileSizeAgainstStorageQuota()
+    {
+        var settings = new AppSettings
+        {
+            ClipboardMaxItems = 100,
+            ClipboardMaxTotalStorageMb = 10,
+            ClipboardRetentionDays = 30
+        };
+        await _configRepo.SaveSettingsAsync(settings);
+
+        var service = new ClipboardHistoryService(_appPaths, _configRepo);
+
+        await service.AddItemAsync(new ClipboardHistoryItem
+        {
+            Type = ClipboardItemType.PlainText,
+            PlainText = "First snippet",
+            PreviewText = "First snippet",
+            SizeBytes = 1024
+        });
+
+        var hugeFileList = new ClipboardHistoryItem
+        {
+            Type = ClipboardItemType.FileList,
+            FilePaths = [@"D:\Media\UltraLargeArchive.iso"],
+            PlainText = @"D:\Media\UltraLargeArchive.iso",
+            PreviewText = "UltraLargeArchive.iso",
+            SizeBytes = 20L * 1024L * 1024L * 1024L // 20 GB referenced file size on disk
+        };
+
+        Assert.True(ClipboardHistoryService.EstimateItemStorageBytes(hugeFileList) < 1024);
+
+        await service.AddItemAsync(hugeFileList);
+
+        var remaining = service.GetHistory();
+        Assert.Equal(2, remaining.Count);
+        Assert.Contains(remaining, i => i.PreviewText == "First snippet");
+        Assert.Contains(remaining, i => i.PreviewText == "UltraLargeArchive.iso");
+    }
+
+    [Fact]
+    public async Task ClipboardHistoryService_RetentionDaysZero_NeverExpiresItems()
+    {
+        var foreverSettings = new AppSettings
+        {
+            ClipboardMaxItems = 50,
+            ClipboardMaxTotalStorageMb = 0,
+            ClipboardRetentionDays = 0 // Forever
+        };
+        await _configRepo.SaveSettingsAsync(foreverSettings);
+
+        var service = new ClipboardHistoryService(_appPaths, _configRepo);
+
+        await service.AddItemAsync(new ClipboardHistoryItem
+        {
+            Type = ClipboardItemType.PlainText,
+            PlainText = "Ancient Unpinned",
+            PreviewText = "Ancient Unpinned",
+            CapturedAt = DateTime.UtcNow.AddDays(-800),
+            IsPinned = false
+        });
+        await service.AddItemAsync(new ClipboardHistoryItem
+        {
+            Type = ClipboardItemType.PlainText,
+            PlainText = "Ancient Favorite",
+            PreviewText = "Ancient Favorite",
+            CapturedAt = DateTime.UtcNow.AddDays(-800),
+            IsPinned = true
+        });
+        await service.AddItemAsync(new ClipboardHistoryItem
+        {
+            Type = ClipboardItemType.PlainText,
+            PlainText = "Within One Year",
+            PreviewText = "Within One Year",
+            CapturedAt = DateTime.UtcNow.AddDays(-200),
+            IsPinned = false
+        });
+
+        Assert.Equal(3, service.GetHistory().Count);
+
+        // Switching to 1 year (365 days) expires the 800-day unpinned item while retaining 200-day and pinned items
+        await _configRepo.SaveSettingsAsync(new AppSettings
+        {
+            ClipboardMaxItems = 50,
+            ClipboardMaxTotalStorageMb = 0,
+            ClipboardRetentionDays = 365
+        });
+        service.ReloadSettings();
+
+        var afterOneYearRule = service.GetHistory();
+        Assert.Equal(2, afterOneYearRule.Count);
+        Assert.DoesNotContain(afterOneYearRule, i => i.PlainText == "Ancient Unpinned");
+        Assert.Contains(afterOneYearRule, i => i.PlainText == "Ancient Favorite");
+        Assert.Contains(afterOneYearRule, i => i.PlainText == "Within One Year");
+    }
+
+    [Fact]
+    public async Task ClipboardHistoryService_ReloadSettings_ImmediatelyPrunesWhenLimitsLowered()
+    {
+        var initial = new AppSettings
+        {
+            ClipboardMaxItems = 100,
+            ClipboardMaxTotalStorageMb = 0,
+            ClipboardRetentionDays = 30
+        };
+        await _configRepo.SaveSettingsAsync(initial);
+
+        var service = new ClipboardHistoryService(_appPaths, _configRepo);
+        for (int i = 0; i < 10; i++)
+        {
+            await service.AddItemAsync(new ClipboardHistoryItem
+            {
+                Type = ClipboardItemType.PlainText,
+                PlainText = $"Clip {i}",
+                PreviewText = $"Clip {i}",
+                SizeBytes = 200
+            });
+        }
+        Assert.Equal(10, service.GetHistory().Count);
+
+        bool historyChangedRaised = false;
+        service.HistoryChanged += (_, _) => historyChangedRaised = true;
+
+        await _configRepo.SaveSettingsAsync(new AppSettings
+        {
+            ClipboardMaxItems = 5,
+            ClipboardMaxTotalStorageMb = 0,
+            ClipboardRetentionDays = 30
+        });
+        service.ReloadSettings();
+
+        var remaining = service.GetHistory();
+        Assert.True(historyChangedRaised);
+        Assert.Equal(5, remaining.Count);
+        Assert.Equal("Clip 9", remaining[0].PlainText);
+        Assert.Equal("Clip 5", remaining[^1].PlainText);
+    }
 }

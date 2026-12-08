@@ -65,6 +65,7 @@ public class WindowsServiceManager : IWindowsServiceManager
         var result = new List<WindowsServiceItem>();
         try
         {
+            var (servicePids, servicePorts) = ServicePortResolver.ResolveAllServicePorts();
             var controllers = ServiceController.GetServices();
             foreach (var sc in controllers)
             {
@@ -75,6 +76,10 @@ public class WindowsServiceManager : IWindowsServiceManager
                     bool canPause = false;
                     bool canShutdown = false;
 
+                    int pid = servicePids.GetValueOrDefault(sc.ServiceName, 0);
+                    IReadOnlyList<ServiceListeningPort> listeningPorts =
+                        servicePorts.TryGetValue(sc.ServiceName, out var ports) ? ports : [];
+
                     result.Add(new WindowsServiceItem
                     {
                         ServiceName = sc.ServiceName,
@@ -83,7 +88,9 @@ public class WindowsServiceManager : IWindowsServiceManager
                         StartType = startType,
                         CanStop = canStop,
                         CanPauseAndContinue = canPause,
-                        CanShutdown = canShutdown
+                        CanShutdown = canShutdown,
+                        ProcessId = pid,
+                        ListeningPorts = listeningPorts
                     });
                 }
             }
@@ -411,7 +418,6 @@ public class WindowsServiceManager : IWindowsServiceManager
             string description = string.Empty;
             string binaryPath = string.Empty;
             string serviceAccount = string.Empty;
-            int processId = 0;
 
             try
             {
@@ -436,7 +442,11 @@ public class WindowsServiceManager : IWindowsServiceManager
                 _logger.Debug(ex, "Failed to read registry metadata for service '{ServiceName}'.", serviceName);
             }
 
-            if (status == WindowsServiceStatus.Running && !string.IsNullOrWhiteSpace(binaryPath))
+            int processId = status == WindowsServiceStatus.Running
+                ? ServicePortResolver.GetServiceProcessId(serviceName)
+                : 0;
+
+            if (processId == 0 && status == WindowsServiceStatus.Running && !string.IsNullOrWhiteSpace(binaryPath))
             {
                 try
                 {
@@ -453,6 +463,19 @@ public class WindowsServiceManager : IWindowsServiceManager
                 catch { }
             }
 
+            IReadOnlyList<ServiceListeningPort> listeningPorts = [];
+            if (processId > 0)
+            {
+                var runningPids = ServicePortResolver.GetRunningServiceProcessIds();
+                var pidCounts = new Dictionary<int, int>();
+                foreach (var p in runningPids.Values)
+                {
+                    pidCounts[p] = pidCounts.GetValueOrDefault(p, 0) + 1;
+                }
+                var tcpPortsByPid = ServicePortResolver.GetListeningTcpPortsByPid();
+                listeningPorts = ServicePortResolver.BuildPortsForPid(processId, tcpPortsByPid, pidCounts);
+            }
+
             return new WindowsServiceDetails
             {
                 ServiceName = serviceName,
@@ -463,6 +486,7 @@ public class WindowsServiceManager : IWindowsServiceManager
                 BinaryPath = binaryPath,
                 ServiceAccount = serviceAccount,
                 ProcessId = processId,
+                ListeningPorts = listeningPorts,
                 CanStop = canStop,
                 CanPauseAndContinue = canPause,
                 CanShutdown = canShutdown

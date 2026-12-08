@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace TriggerPoint.Core.Models;
 
@@ -21,6 +23,8 @@ public enum ServiceOperation
     Stop = 2,
     Restart = 3
 }
+
+public sealed record ServiceListeningPort(int Port, bool IsSharedProcess = false);
 
 public sealed class WindowsServiceItem
 {
@@ -54,6 +58,32 @@ public sealed class WindowsServiceItem
     public bool CanStop { get; init; } = true;
     public bool CanPauseAndContinue { get; init; } = false;
     public bool CanShutdown { get; init; } = false;
+    public int ProcessId { get; init; }
+    public IReadOnlyList<ServiceListeningPort> ListeningPorts { get; init; } = [];
+    public bool IsFavorite { get; set; }
+
+    public bool HasListeningPorts => ListeningPorts != null && ListeningPorts.Count > 0;
+    public string PortsCompactText => FormatPortsCompact(ListeningPorts);
+    public string PortsDetailText => FormatPortsDetail(ListeningPorts);
+    public string PortsCopyText => ListeningPorts == null || ListeningPorts.Count == 0
+        ? string.Empty
+        : string.Join(", ", ListeningPorts.Select(p => p.Port));
+
+    public static string FormatPortsCompact(IReadOnlyList<ServiceListeningPort>? ports)
+    {
+        if (ports == null || ports.Count == 0) return string.Empty;
+        if (ports.Count == 1) return $":{ports[0].Port}";
+        if (ports.Count == 2) return $":{ports[0].Port}, :{ports[1].Port}";
+        return $":{ports[0].Port}, :{ports[1].Port} (+{ports.Count - 2})";
+    }
+
+    public static string FormatPortsDetail(IReadOnlyList<ServiceListeningPort>? ports)
+    {
+        if (ports == null || ports.Count == 0) return "None";
+        string joined = string.Join(", ", ports.Select(p => p.Port));
+        bool anyShared = ports.Any(p => p.IsSharedProcess);
+        return anyShared ? $"TCP {joined} (shared host process)" : $"TCP {joined}";
+    }
 }
 
 public sealed class WindowsServiceDetails
@@ -89,6 +119,8 @@ public sealed class WindowsServiceDetails
     public string BinaryPath { get; init; } = string.Empty;
     public string ServiceAccount { get; init; } = string.Empty;
     public int ProcessId { get; init; } = 0;
+    public IReadOnlyList<ServiceListeningPort> ListeningPorts { get; init; } = [];
+    public string PortsDetailText => WindowsServiceItem.FormatPortsDetail(ListeningPorts);
     public bool CanStop { get; init; } = true;
     public bool CanPauseAndContinue { get; init; } = false;
     public bool CanShutdown { get; init; } = false;

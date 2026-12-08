@@ -206,7 +206,13 @@ public static class StartupRegistrationService
             {
                 if (!string.IsNullOrWhiteSpace(exePath))
                 {
-                    ConfigureTaskSchedulerXmlStartup(exePath, args, clearHklmRunKey: true, allowUacPrompt: allowUacPrompt);
+                    string? existingXml = QueryScheduledTaskXml();
+                    bool needsTaskUpdate = ScheduledTaskNeedsRepair(existingXml, exePath, args);
+                    bool hasHklmDuplicate = HasRegistryRunEntry(RegistryHive.LocalMachine);
+                    if (needsTaskUpdate || hasHklmDuplicate)
+                    {
+                        ConfigureTaskSchedulerXmlStartup(exePath, args, clearHklmRunKey: true, allowUacPrompt: allowUacPrompt);
+                    }
                 }
 
                 DeleteRegistryRunEntry(RegistryHive.CurrentUser);

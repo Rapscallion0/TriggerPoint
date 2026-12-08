@@ -16,7 +16,8 @@
         Foreground="{DynamicResource TextPrimaryBrush}"
         Topmost="False"
         ShowInTaskbar="True"
-        KeyDown="Window_KeyDown">
+        KeyDown="Window_KeyDown"
+        Closing="Window_Closing">
 
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="64"
@@ -104,6 +105,18 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Wrapping CheckBox Style so long labels wrap cleanly on narrow widths -->
+        <Style x:Key="WrappingCheckBoxStyle" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid Margin="18,14,18,14">
@@ -175,7 +188,8 @@
                 <TextBlock Text="Configure daemon behavior, hotkeys, themes, updates, and maintenance" 
                            FontSize="11.5" 
                            Foreground="{DynamicResource TextSecondaryBrush}" 
-                           Margin="0,2,0,0"/>
+                           Margin="0,2,0,0"
+                           TextWrapping="Wrap"/>
             </StackPanel>
             <Button Grid.Column="1" 
                     Content="✕" 
@@ -188,7 +202,7 @@
         <!-- Main Body: Navigation Sidebar + Content Area -->
         <Grid Grid.Row="1" Margin="0,0,0,14">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="210"/>
+                <ColumnDefinition Width="185"/>
                 <ColumnDefinition Width="14"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
@@ -208,12 +222,26 @@
 
                     <!-- Instant Search Settings Box -->
                     <Border Grid.Row="0"
+                            x:Name="SearchBoxBorder"
                             Background="{DynamicResource BgSecondaryBrush}"
-                            BorderBrush="{DynamicResource BorderBrush}"
                             BorderThickness="1"
                             CornerRadius="6"
-                            Padding="6,4"
-                            Margin="0,0,0,8">
+                            MinHeight="30"
+                            Padding="8,4"
+                            Margin="0,0,0,8"
+                            Cursor="IBeam"
+                            ToolTip="Search settings (Ctrl+F)"
+                            MouseLeftButtonDown="SearchBoxBorder_MouseLeftButtonDown">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+                                <Style.Triggers>
+                                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -223,25 +251,44 @@
                             <TextBlock Grid.Column="0" 
                                        Text="🔍" 
                                        FontSize="11" 
-                                       Margin="2,0,6,0" 
+                                       Margin="0,0,6,0" 
                                        VerticalAlignment="Center" 
                                        Foreground="{DynamicResource TextMutedBrush}"/>
                             <TextBox Grid.Column="1"
                                      x:Name="SearchSettingsBox"
                                      Background="Transparent"
                                      BorderThickness="0"
+                                     Padding="0"
+                                     Margin="2,0,2,0"
+                                     FocusVisualStyle="{x:Null}"
                                      Foreground="{DynamicResource TextPrimaryBrush}"
                                      CaretBrush="{DynamicResource TextPrimaryBrush}"
                                      FontSize="12"
                                      VerticalAlignment="Center"
+                                     VerticalContentAlignment="Center"
+                                     ToolTip="Search settings (Ctrl+F)"
                                      TextChanged="SearchSettingsBox_TextChanged"
-                                     PreviewKeyDown="SearchSettingsBox_PreviewKeyDown"/>
+                                     PreviewKeyDown="SearchSettingsBox_PreviewKeyDown">
+                                <TextBox.Template>
+                                    <ControlTemplate TargetType="TextBox">
+                                        <ScrollViewer x:Name="PART_ContentHost"
+                                                      Margin="0"
+                                                      VerticalAlignment="Center"
+                                                      Focusable="False"
+                                                      HorizontalScrollBarVisibility="Hidden"
+                                                      VerticalScrollBarVisibility="Hidden"/>
+                                    </ControlTemplate>
+                                </TextBox.Template>
+                            </TextBox>
                             <TextBlock Grid.Column="1"
                                        x:Name="SearchPlaceholderText"
-                                       Text="Search settings (Ctrl+F)..."
+                                       Text="Search (Ctrl+F)"
                                        FontSize="12"
+                                       Margin="2,0,2,0"
+                                       Padding="0"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
                                        IsHitTestVisible="False"/>
                             <Button Grid.Column="2"
                                     x:Name="ClearSearchBtn"
@@ -249,6 +296,8 @@
                                     Width="16" Height="16"
                                     FontSize="9.5"
                                     Padding="0"
+                                    Margin="4,0,0,0"
+                                    Cursor="Arrow"
                                     Style="{StaticResource WindowControlButtonStyle}"
                                     Visibility="Collapsed"
                                     Click="ClearSearchBtn_Click"/>
@@ -258,7 +307,9 @@
                     <!-- Nav Buttons List -->
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="NavButtonsList">
-                            <!-- 1. Appearance & Theme -->
+                            <!-- Group: General -->
+                            <TextBlock x:Name="NavGroupGeneralHeader" Text="GENERAL" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="10,2,4,3"/>
+
                             <Button x:Name="NavAppearanceBtn" 
                                     Style="{StaticResource SettingsNavButtonStyle}" 
                                     Tag="Selected" 
@@ -267,13 +318,36 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="24"/>
                                         <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="🎨" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="Appearance" FontSize="12.5" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="Appearance" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <Border x:Name="NavAppearanceMatchBadge" Grid.Column="2" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                        <TextBlock x:Name="NavAppearanceMatchCountText" Text="0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                    </Border>
                                 </Grid>
                             </Button>
 
-                            <!-- 2. Shortcuts & Hotkeys -->
+                            <Button x:Name="NavSystemBtn" 
+                                    Style="{StaticResource SettingsNavButtonStyle}" 
+                                    Click="NavCategory_Click">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="24"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="🖥️" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="System" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <Border x:Name="NavSystemMatchBadge" Grid.Column="2" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                        <TextBlock x:Name="NavSystemMatchCountText" Text="0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                    </Border>
+                                </Grid>
+                            </Button>
+
+                            <!-- Group: Features -->
+                            <TextBlock x:Name="NavGroupFeaturesHeader" Text="FEATURES" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="10,10,4,3"/>
+
                             <Button x:Name="NavShortcutsBtn" 
                                     Style="{StaticResource SettingsNavButtonStyle}" 
                                     Click="NavCategory_Click">
@@ -284,49 +358,99 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="⌨️" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="Shortcuts" FontSize="12.5" VerticalAlignment="Center"/>
-                                    <Border Grid.Column="2" x:Name="ShortcutNavBadge"
-                                            Background="{DynamicResource WarningSubtleBrush}"
-                                            BorderBrush="{DynamicResource WarningBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="4"
-                                            Padding="4,1"
-                                            Visibility="Collapsed"
-                                            ToolTip="Global hotkey conflict detected">
-                                        <TextBlock Text="⚠️" FontSize="10"/>
+                                    <TextBlock Grid.Column="1" Text="Shortcuts" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border x:Name="ShortcutNavBadge"
+                                                Background="{DynamicResource WarningSubtleBrush}"
+                                                BorderBrush="{DynamicResource WarningBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="4,1"
+                                                Visibility="Collapsed"
+                                                ToolTip="Global hotkey conflict detected">
+                                            <TextBlock Text="⚠️" FontSize="10"/>
+                                        </Border>
+                                        <Border x:Name="NavShortcutsMatchBadge" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                            <TextBlock x:Name="NavShortcutsMatchCountText" Text="0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="NavClipboardBtn" 
+                                    Style="{StaticResource SettingsNavButtonStyle}" 
+                                    Click="NavCategory_Click">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="24"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="📋" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="Clipboard History" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <Border x:Name="NavClipboardMatchBadge" Grid.Column="2" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                        <TextBlock x:Name="NavClipboardMatchCountText" Text="0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
                                     </Border>
                                 </Grid>
                             </Button>
 
-                            <!-- 3. System Integration -->
-                            <Button x:Name="NavSystemBtn" 
+                            <Button x:Name="NavGeneratorsBtn" 
                                     Style="{StaticResource SettingsNavButtonStyle}" 
                                     Click="NavCategory_Click">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="24"/>
                                         <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="🖥️" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="System" FontSize="12.5" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="0" Text="🎲" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="Generators" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <Border x:Name="NavGeneratorsMatchBadge" Grid.Column="2" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                        <TextBlock x:Name="NavGeneratorsMatchCountText" Text="0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                    </Border>
                                 </Grid>
                             </Button>
 
-                            <!-- 4. Diagnostics & Logging -->
-                            <Button x:Name="NavLoggingBtn" 
+                            <!-- Group: Insights -->
+                            <TextBlock x:Name="NavGroupInsightsHeader" Text="INSIGHTS" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="10,10,4,3"/>
+
+                            <Button x:Name="NavProductivityBtn" 
                                     Style="{StaticResource SettingsNavButtonStyle}" 
                                     Click="NavCategory_Click">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="24"/>
                                         <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="📝" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="Diagnostics" FontSize="12.5" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="0" Text="📈" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="Productivity" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <Border x:Name="NavProductivityMatchBadge" Grid.Column="2" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                        <TextBlock x:Name="NavProductivityMatchCountText" Text="0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                    </Border>
                                 </Grid>
                             </Button>
 
-                            <!-- 5. Updates & Maintenance -->
+                            <!-- Group: Maintenance -->
+                            <TextBlock x:Name="NavGroupMaintenanceHeader" Text="MAINTENANCE" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="10,10,4,3"/>
+
+                            <Button x:Name="NavDataBtn" 
+                                    Style="{StaticResource SettingsNavButtonStyle}" 
+                                    Click="NavCategory_Click">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="24"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="💾" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="Data &amp; Backup" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <Border x:Name="NavDataMatchBadge" Grid.Column="2" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                        <TextBlock x:Name="NavDataMatchCountText" Text="0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                    </Border>
+                                </Grid>
+                            </Button>
+
                             <Button x:Name="NavUpdatesBtn" 
                                     Style="{StaticResource SettingsNavButtonStyle}" 
                                     Click="NavCategory_Click">
@@ -337,73 +461,39 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="🔄" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="Updates" FontSize="12.5" VerticalAlignment="Center"/>
-                                    <Border Grid.Column="2" x:Name="UpdateNavBadge"
-                                            Background="{DynamicResource AccentSubtleBrush}"
-                                            BorderBrush="{DynamicResource AccentBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="4"
-                                            Padding="4,1"
-                                            Visibility="Collapsed"
-                                            ToolTip="New update available">
-                                        <TextBlock Text="⚡" FontSize="10"/>
+                                    <TextBlock Grid.Column="1" Text="Updates" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border x:Name="UpdateNavBadge"
+                                                Background="{DynamicResource AccentSubtleBrush}"
+                                                BorderBrush="{DynamicResource AccentBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="4,1"
+                                                Visibility="Collapsed"
+                                                ToolTip="New update available">
+                                            <TextBlock Text="⚡" FontSize="10"/>
+                                        </Border>
+                                        <Border x:Name="NavUpdatesMatchBadge" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                            <TextBlock x:Name="NavUpdatesMatchCountText" Text="0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="NavLoggingBtn" 
+                                    Style="{StaticResource SettingsNavButtonStyle}" 
+                                    Click="NavCategory_Click">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="24"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="📝" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="Diagnostics" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <Border x:Name="NavLoggingMatchBadge" Grid.Column="2" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                        <TextBlock x:Name="NavLoggingMatchCountText" Text="0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
                                     </Border>
-                                </Grid>
-                            </Button>
-
-                            <!-- 6. Backup & Data Management -->
-                            <Button x:Name="NavDataBtn" 
-                                    Style="{StaticResource SettingsNavButtonStyle}" 
-                                    Click="NavCategory_Click">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="24"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="💾" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="Data &amp; Backup" FontSize="12.5" VerticalAlignment="Center"/>
-                                </Grid>
-                            </Button>
-
-                            <!-- 7. Productivity & Statistics -->
-                            <Button x:Name="NavProductivityBtn" 
-                                    Style="{StaticResource SettingsNavButtonStyle}" 
-                                    Click="NavCategory_Click">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="24"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="📈" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="Productivity" FontSize="12.5" VerticalAlignment="Center"/>
-                                </Grid>
-                            </Button>
-
-                            <!-- 8. Clipboard History -->
-                            <Button x:Name="NavClipboardBtn" 
-                                    Style="{StaticResource SettingsNavButtonStyle}" 
-                                    Click="NavCategory_Click">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="24"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="📋" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="Clipboard History" FontSize="12.5" VerticalAlignment="Center"/>
-                                </Grid>
-                            </Button>
-
-                            <!-- 9. Generators & Randomness -->
-                            <Button x:Name="NavGeneratorsBtn" 
-                                    Style="{StaticResource SettingsNavButtonStyle}" 
-                                    Click="NavCategory_Click">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="24"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="🎲" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="Generators" FontSize="12.5" VerticalAlignment="Center"/>
                                 </Grid>
                             </Button>
                         </StackPanel>
@@ -420,22 +510,46 @@
 
                 <!-- Section Breadcrumb & Description Header -->
                 <Border Grid.Row="0" Margin="0,0,0,10">
-                    <StackPanel>
-                        <TextBlock x:Name="CategoryBreadcrumbText"
-                                   Text="Settings &gt; Appearance &amp; Theme"
-                                   FontSize="13.5"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource AccentBrush}"/>
-                        <TextBlock x:Name="CategorySubtitleText"
-                                   Text="Configure visual preferences, translucent materials, and interface micro-animations"
-                                   FontSize="11.5"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="0,2,0,0"/>
-                    </StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock x:Name="CategoryBreadcrumbText"
+                                       Text="Settings &gt; Appearance &amp; Theme"
+                                       FontSize="13.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentBrush}"
+                                       TextWrapping="Wrap"/>
+                            <TextBlock x:Name="CategorySubtitleText"
+                                       Text="Configure visual preferences, translucent materials, and interface micro-animations"
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="0,2,0,0"
+                                       TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                x:Name="BackToSearchResultsBtn"
+                                Content="← Back to results"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                FontSize="11.5"
+                                Padding="10,5"
+                                Margin="12,0,0,0"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed"
+                                ToolTip="Return to search results (Alt+Left)"
+                                Click="BackToSearchResultsBtn_Click"/>
+                    </Grid>
                 </Border>
 
                 <!-- Scrollable Content Pane -->
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+                <ScrollViewer x:Name="SettingsContentScrollViewer"
+                              Grid.Row="1"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto"
+                              Padding="0,0,6,0"
+                              SizeChanged="SettingsContentScrollViewer_SizeChanged">
                     <StackPanel>
                         <!-- CATEGORY 1: Appearance & Theme -->
                         <StackPanel x:Name="CategoryAppearancePanel" Margin="0,0,0,12">
@@ -582,21 +696,21 @@
                                             BorderThickness="1"
                                             CornerRadius="6"
                                             Visibility="Collapsed">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <Border x:Name="CustomColorPreviewBox"
                                                     Width="24" Height="24"
                                                     CornerRadius="4"
                                                     Background="#8B5CF6"
                                                     BorderBrush="{DynamicResource BorderBrush}"
                                                     BorderThickness="1"
-                                                    Margin="0,0,10,0"/>
+                                                    Margin="0,2,10,2"/>
 
                                             <TextBlock Text="Hex:"
                                                        FontSize="12"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                                        VerticalAlignment="Center"
-                                                       Margin="0,0,6,0"/>
+                                                       Margin="0,2,6,2"/>
 
                                             <TextBox x:Name="CustomColorHexInput"
                                                      Width="85"
@@ -612,7 +726,7 @@
                                                      Foreground="{DynamicResource TextPrimaryBrush}"
                                                      BorderBrush="{DynamicResource BorderBrush}"
                                                      TextChanged="CustomColorHexInput_TextChanged"
-                                                     Margin="0,0,10,0"/>
+                                                     Margin="0,2,10,2"/>
 
                                             <Button x:Name="PickCustomColorBtn"
                                                     Content="Choose Color..."
@@ -622,27 +736,27 @@
                                                     Height="26"
                                                     Cursor="Hand"
                                                     Click="PickCustomColorBtn_Click"
-                                                    Margin="0,0,14,0"/>
+                                                    Margin="0,2,14,2"/>
 
-                                            <TextBlock Text="Presets:"
-                                                       FontSize="11"
-                                                       Foreground="{DynamicResource TextMutedBrush}"
-                                                       VerticalAlignment="Center"
-                                                       Margin="0,0,8,0"/>
-
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,2">
+                                                <TextBlock Text="Presets:"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,8,0"/>
                                                 <Border Width="18" Height="18" CornerRadius="9" Background="#14B8A6" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Margin="0,0,5,0" Cursor="Hand" ToolTip="Teal (#14B8A6)" Tag="#14B8A6" MouseLeftButtonUp="CustomPresetDot_Click"/>
                                                 <Border Width="18" Height="18" CornerRadius="9" Background="#D946EF" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Margin="0,0,5,0" Cursor="Hand" ToolTip="Fuchsia (#D946EF)" Tag="#D946EF" MouseLeftButtonUp="CustomPresetDot_Click"/>
                                                 <Border Width="18" Height="18" CornerRadius="9" Background="#84CC16" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Margin="0,0,5,0" Cursor="Hand" ToolTip="Lime (#84CC16)" Tag="#84CC16" MouseLeftButtonUp="CustomPresetDot_Click"/>
                                                 <Border Width="18" Height="18" CornerRadius="9" Background="#F59E0B" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Margin="0,0,5,0" Cursor="Hand" ToolTip="Amber (#F59E0B)" Tag="#F59E0B" MouseLeftButtonUp="CustomPresetDot_Click"/>
                                                 <Border Width="18" Height="18" CornerRadius="9" Background="#F43F5E" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Margin="0,0,5,0" Cursor="Hand" ToolTip="Ruby (#F43F5E)" Tag="#F43F5E" MouseLeftButtonUp="CustomPresetDot_Click"/>
                                             </StackPanel>
-                                        </StackPanel>
+                                        </WrapPanel>
                                     </Border>
 
                                     <!-- Backdrop Translucency Checkbox -->
                                     <CheckBox x:Name="EnableBackdropEffectsCheck"
                                               Content="Enable Windows 11 Mica / Acrylic material transparency"
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="12.5"
                                               Margin="0,12,0,4"
                                               ToolTip="Applies native Windows 11 translucent materials to palettes and menus. Turn off if running over Remote Desktop or experiencing GPU lag."/>
@@ -650,6 +764,7 @@
                                     <!-- UI Animations Checkbox -->
                                     <CheckBox x:Name="EnableUiAnimationsCheck"
                                               Content="Enable smooth window animations and micro-transitions"
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="12.5"
                                               Margin="0,4,0,0"
                                               ToolTip="Provides subtle entrance and hover animations. Uncheck for instant 0ms cut transitions."/>
@@ -680,16 +795,21 @@
                                             Padding="10,8"
                                             Margin="0,0,0,12"
                                             Visibility="Collapsed">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="⚠️" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                            <TextBlock x:Name="ShortcutConflictWarningText"
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="⚠️" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1"
+                                                       x:Name="ShortcutConflictWarningText"
                                                        Text="Shortcut conflict detected."
                                                        FontSize="12"
                                                        Foreground="{DynamicResource WarningBrush}"
                                                        FontWeight="SemiBold"
                                                        VerticalAlignment="Center"
                                                        TextWrapping="Wrap"/>
-                                        </StackPanel>
+                                        </Grid>
                                     </Border>
 
                                     <!-- Open Action Manager -->
@@ -726,18 +846,22 @@
                                     <controls:HotkeyRecorderControl x:Name="CommandPaletteServiceHotkeyRecorder" Margin="0,0,0,10"/>
 
                                     <!-- Clipboard History Tab (@clip) -->
-                                    <TextBlock Text="Clipboard History Tab (@clip)" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4"/>
-                                    <controls:HotkeyRecorderControl x:Name="GlobalClipboardHotkeyRecorder" Margin="0,0,0,14"/>
+                                    <StackPanel x:Name="GlobalClipboardHotkeyRow" Margin="0,0,0,14">
+                                        <TextBlock Text="Clipboard History Tab (@clip)" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4"/>
+                                        <controls:HotkeyRecorderControl x:Name="GlobalClipboardHotkeyRecorder"/>
+                                    </StackPanel>
 
                                     <!-- Command Palette Options -->
                                     <TextBlock Text="Command Palette Options" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,6"/>
                                     <CheckBox x:Name="ShowSnippetKeywordsInCommandPaletteCheck"
                                               Content="Show snippet trigger keywords in Command Palette"
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="12"
                                               Margin="0,0,0,6"
                                               ToolTip="Displays keyword badges next to snippet items and enables searching snippets by their trigger keyword"/>
                                     <CheckBox x:Name="CommandPalettePinnedDefaultCheck"
                                               Content="Pin Command Palette by default (stays open when losing focus)"
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="12"
                                               Margin="0,0,0,10"
                                               ToolTip="When checked, the Command Palette opens pinned and will not close when you click elsewhere until dismissed or hotkey pressed"/>
@@ -747,7 +871,7 @@
                                     <TextBlock Text="Select additional sources to include in search results when searching in the 'All' filter:" 
                                                FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
 
-                                    <Grid Margin="0,0,0,6">
+                                    <Grid x:Name="CommandPaletteClipboardInclusionRow" Margin="0,0,0,6">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
@@ -755,13 +879,14 @@
                                         <CheckBox x:Name="CommandPaletteIncludeClipboardInAllCheck"
                                                   Grid.Column="0"
                                                   Content="Include Clipboard History in 'All' search"
+                                                  Style="{StaticResource WrappingCheckBoxStyle}"
                                                   FontSize="12"
+                                                  Margin="0,0,10,0"
                                                   VerticalAlignment="Center"
                                                   ToolTip="Searches saved clipboard clips alongside actions when searching in the 'All' filter"/>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <StackPanel x:Name="CommandPaletteMaxClipboardResultsPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="Max results:" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <ComboBox x:Name="CommandPaletteMaxClipboardResultsCombo" Width="95" Height="26" VerticalAlignment="Center" FontSize="11.5"
-                                                      IsEnabled="{Binding ElementName=CommandPaletteIncludeClipboardInAllCheck, Path=IsChecked}">
+                                            <ComboBox x:Name="CommandPaletteMaxClipboardResultsCombo" Width="95" Height="26" VerticalAlignment="Center" FontSize="11.5">
                                                 <ComboBoxItem Content="3" Tag="3"/>
                                                 <ComboBoxItem Content="5 (Default)" Tag="5"/>
                                                 <ComboBoxItem Content="10" Tag="10"/>
@@ -779,13 +904,14 @@
                                         <CheckBox x:Name="CommandPaletteIncludeServicesInAllCheck"
                                                   Grid.Column="0"
                                                   Content="Include Windows Services in 'All' search"
+                                                  Style="{StaticResource WrappingCheckBoxStyle}"
                                                   FontSize="12"
+                                                  Margin="0,0,10,0"
                                                   VerticalAlignment="Center"
                                                   ToolTip="Searches Windows services alongside actions when searching in the 'All' filter"/>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <StackPanel x:Name="CommandPaletteMaxServicesResultsPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="Max results:" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <ComboBox x:Name="CommandPaletteMaxServicesResultsCombo" Width="95" Height="26" VerticalAlignment="Center" FontSize="11.5"
-                                                      IsEnabled="{Binding ElementName=CommandPaletteIncludeServicesInAllCheck, Path=IsChecked}">
+                                            <ComboBox x:Name="CommandPaletteMaxServicesResultsCombo" Width="95" Height="26" VerticalAlignment="Center" FontSize="11.5">
                                                 <ComboBoxItem Content="3" Tag="3"/>
                                                 <ComboBoxItem Content="5 (Default)" Tag="5"/>
                                                 <ComboBoxItem Content="10" Tag="10"/>
@@ -832,6 +958,7 @@
 
                                     <CheckBox x:Name="EnableAbbreviationExpanderCheck"
                                               Content="Enable Inline Abbreviation Expander"
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13"
                                               FontWeight="SemiBold"
                                               Margin="0,0,0,6"
@@ -840,71 +967,68 @@
                                     <TextBlock Text="When enabled, typing a snippet's abbreviation anywhere in Windows will automatically backspace the keyword and expand the template."
                                                FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="24,0,0,12" TextWrapping="Wrap"/>
 
-                                    <CheckBox x:Name="AbbreviationCaseSensitiveCheck"
-                                              Content="Match keyword casing by default (Case-sensitive)"
-                                              FontSize="12.5"
-                                              Margin="0,0,0,6"
-                                              ToolTip="When enabled, snippet abbreviations must match exact casing unless explicitly overridden on a specific snippet"/>
+                                    <StackPanel x:Name="AbbreviationExpanderOptionsPanel">
+                                        <CheckBox x:Name="AbbreviationCaseSensitiveCheck"
+                                                  Content="Match keyword casing by default (Case-sensitive)"
+                                                  Style="{StaticResource WrappingCheckBoxStyle}"
+                                                  FontSize="12.5"
+                                                  Margin="0,0,0,6"
+                                                  ToolTip="When enabled, snippet abbreviations must match exact casing unless explicitly overridden on a specific snippet"/>
 
-                                    <TextBlock Text="When enabled, typing 'brb' will not trigger an abbreviation defined as 'BRB' unless case sensitivity is turned off."
-                                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="24,0,0,12" TextWrapping="Wrap"/>
+                                        <TextBlock Text="When enabled, typing 'brb' will not trigger an abbreviation defined as 'BRB' unless case sensitivity is turned off."
+                                                   FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="24,0,0,12" TextWrapping="Wrap"/>
 
-                                    <CheckBox x:Name="AbbreviationSuppressInFullScreenGamesCheck"
-                                              Content="Suppress expansion during full-screen games &amp; 3D apps"
-                                              FontSize="12.5"
-                                              Margin="0,0,0,6"
-                                              ToolTip="Uses Windows notification query state to prevent abbreviations from expanding while playing full-screen 3D games"/>
+                                        <CheckBox x:Name="AbbreviationSuppressInFullScreenGamesCheck"
+                                                  Content="Suppress expansion during full-screen games &amp; 3D apps"
+                                                  Style="{StaticResource WrappingCheckBoxStyle}"
+                                                  FontSize="12.5"
+                                                  Margin="0,0,0,6"
+                                                  ToolTip="Uses Windows notification query state to prevent abbreviations from expanding while playing full-screen 3D games"/>
 
-                                    <TextBlock Text="Prevents accidental keyword expansion while gaming or running immersive DirectX/OpenGL apps."
-                                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="24,0,0,14" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Prevents accidental keyword expansion while gaming or running immersive DirectX/OpenGL apps."
+                                                   FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="24,0,0,14" TextWrapping="Wrap"/>
 
-                                    <TextBlock Text="Globally Excluded Processes (comma-separated):" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="AbbreviationGlobalExcludedProcessesBox"
-                                             Style="{StaticResource ModernTextBoxStyle}"
-                                             FontFamily="{StaticResource CodeFont}"
-                                             FontSize="12"
-                                             Margin="0,0,0,4"
-                                             ToolTip="Processes where abbreviation expansion is suppressed (e.g. mstsc.exe, vmconnect.exe)"/>
-                                    <TextBlock Text="Expansion will never trigger inside these applications (e.g. Remote Desktop, Virtual Machines, Terminals)."
-                                               FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Globally Excluded Processes (comma-separated):" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="AbbreviationGlobalExcludedProcessesBox"
+                                                 Style="{StaticResource ModernTextBoxStyle}"
+                                                 FontFamily="{StaticResource CodeFont}"
+                                                 FontSize="12"
+                                                 Margin="0,0,0,4"
+                                                 ToolTip="Processes where abbreviation expansion is suppressed (e.g. mstsc.exe, vmconnect.exe)"/>
+                                        <TextBlock Text="Expansion will never trigger inside these applications (e.g. Remote Desktop, Virtual Machines, Terminals)."
+                                                   FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
 
-                                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,14,0,14" SnapsToDevicePixels="True"/>
+                                        <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,14,0,14" SnapsToDevicePixels="True"/>
 
-                                    <TextBlock Text="Expansion Feedback" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Provide subtle auditory and visual confirmation when a snippet abbreviation expands."
-                                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,10"/>
-
-                                    <Grid Margin="0,0,0,10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="20"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Expansion Feedback" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Provide subtle auditory and visual confirmation when a snippet abbreviation expands."
+                                                   FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,10" TextWrapping="Wrap"/>
 
                                         <CheckBox x:Name="EnableAbbreviationSoundFeedbackCheck"
-                                                  Grid.Column="0"
                                                   Content="Play sound effect on expansion"
+                                                  Style="{StaticResource WrappingCheckBoxStyle}"
                                                   FontSize="12.5"
-                                                  VerticalAlignment="Center"/>
+                                                  Margin="0,0,0,6"/>
 
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="Sound:" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                            <ComboBox x:Name="AbbreviationSoundProfileCombo" Width="170" Style="{StaticResource ModernComboBoxStyle}" FontSize="12">
+                                        <WrapPanel x:Name="AbbreviationSoundOptionsPanel" Orientation="Horizontal" Margin="24,0,0,10" VerticalAlignment="Center">
+                                            <TextBlock Text="Sound:" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,2,8,2"/>
+                                            <ComboBox x:Name="AbbreviationSoundProfileCombo" Width="170" Style="{StaticResource ModernComboBoxStyle}" FontSize="12" Margin="0,2,8,2">
                                                 <ComboBoxItem Content="Subtle Click (Crisp)" Tag="SubtleClick"/>
                                                 <ComboBoxItem Content="Soft Chime (Melodic)" Tag="SoftChime"/>
                                                 <ComboBoxItem Content="Modern Blip (Short)" Tag="ModernBlip"/>
                                             </ComboBox>
-                                            <Button x:Name="PreviewSoundBtn" Content="🔊 Test" Style="{StaticResource SecondaryButtonStyle}" FontSize="11" Padding="8,2" Margin="8,0,0,0" Click="PreviewSoundBtn_Click"/>
-                                        </StackPanel>
-                                    </Grid>
+                                            <Button x:Name="PreviewSoundBtn" Content="🔊 Test" Style="{StaticResource SecondaryButtonStyle}" FontSize="11" Padding="8,2" Margin="0,2,0,2" Click="PreviewSoundBtn_Click"/>
+                                        </WrapPanel>
 
-                                    <CheckBox x:Name="EnableAbbreviationVisualFeedbackCheck"
-                                              Content="Show micro-toast notification on expansion"
-                                              FontSize="12.5"
-                                              Margin="0,0,0,6"
-                                              ToolTip="Displays a subtle toast notification showing the expanded abbreviation"/>
-                                    <TextBlock Text="Displays a brief notification displaying the expanded snippet name and characters saved."
-                                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="24,0,0,0" TextWrapping="Wrap"/>
+                                        <CheckBox x:Name="EnableAbbreviationVisualFeedbackCheck"
+                                                  Content="Show micro-toast notification on expansion"
+                                                  Style="{StaticResource WrappingCheckBoxStyle}"
+                                                  FontSize="12.5"
+                                                  Margin="0,0,0,6"
+                                                  ToolTip="Displays a subtle toast notification showing the expanded abbreviation"/>
+                                        <TextBlock Text="Displays a brief notification displaying the expanded snippet name and characters saved."
+                                                   FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="24,0,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -925,12 +1049,14 @@
 
                                     <CheckBox x:Name="RunAtStartupCheck" 
                                               Content="Start TriggerPoint when you log in to Windows" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13" 
                                               Margin="0,0,0,6"
                                               ToolTip="Adds TriggerPoint to current user's Windows Startup configuration"/>
 
                                     <CheckBox x:Name="RunAsAdminStartupCheck" 
                                               Content="Run with Administrator privileges (via Windows Task Scheduler)" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="12.5" 
                                               Margin="24,0,0,6"
                                               ToolTip="Launches TriggerPoint elevated at Windows logon without showing UAC prompts. Required for silent Windows service control."/>
@@ -954,43 +1080,38 @@
                                             CornerRadius="6"
                                             Padding="12,10"
                                             Margin="0,4,0,12">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="🛡️ Current Elevation Status" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                    <Border x:Name="CurrentElevationStatusBadge" Margin="8,0,0,0" Padding="7,2" CornerRadius="4" Background="{DynamicResource BgTertiaryBrush}" VerticalAlignment="Center">
-                                                        <TextBlock x:Name="CurrentElevationStatusText" Text="Standard User" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                                    </Border>
-                                                </StackPanel>
-                                                <TextBlock x:Name="CurrentElevationDescriptionText"
-                                                           Text="TriggerPoint is currently running un-elevated. Some actions (like Windows Service control or controlling high-privilege windows) require Administrator rights."
-                                                           FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,12,0" TextWrapping="Wrap"/>
-                                            </StackPanel>
+                                        <StackPanel>
+                                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="🛡️ Current Elevation Status" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,2,8,2"/>
+                                                <Border x:Name="CurrentElevationStatusBadge" Padding="7,2" CornerRadius="4" Background="{DynamicResource BgTertiaryBrush}" VerticalAlignment="Center" Margin="0,2,0,2">
+                                                    <TextBlock x:Name="CurrentElevationStatusText" Text="Standard User" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                </Border>
+                                            </WrapPanel>
+                                            <TextBlock x:Name="CurrentElevationDescriptionText"
+                                                       Text="TriggerPoint is currently running un-elevated. Some actions (like Windows Service control or controlling high-privilege windows) require Administrator rights."
+                                                       FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,8" TextWrapping="Wrap"/>
                                             <Button x:Name="RestartAsAdminBtn"
-                                                    Grid.Column="1"
                                                     Click="RestartAsAdminBtn_Click"
                                                     Content="🛡️ Restart as Administrator"
                                                     Style="{DynamicResource SecondaryButtonStyle}"
                                                     FontSize="11.5"
                                                     FontWeight="SemiBold"
                                                     Padding="12,6"
-                                                    VerticalAlignment="Center"
+                                                    HorizontalAlignment="Left"
                                                     ToolTip="Relaunches TriggerPoint with elevated Administrator privileges"/>
-                                        </Grid>
+                                        </StackPanel>
                                     </Border>
 
                                     <CheckBox x:Name="StartMinimizedCheck" 
                                               Content="Start minimized to System Tray" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13" 
                                               Margin="0,0,0,10"
                                               ToolTip="Prevents the TriggerPoint window from opening on startup"/>
 
                                     <CheckBox x:Name="HideWindowOnTargetCheck" 
                                               Content="Hide TriggerPoint window while targeting an application or tab" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13" 
                                               Margin="0,0,0,10"
                                               ToolTip="Temporarily hides the TriggerPoint window during application and tab crosshair targeting so you can easily select windows sitting directly behind it"/>
@@ -1008,15 +1129,15 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="📁 Windows Explorer Context Menu" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                        <Border x:Name="ExplorerMenuStatusBadge" Margin="8,0,0,0" Padding="6,1" CornerRadius="4" Background="{DynamicResource BgTertiaryBrush}" VerticalAlignment="Center">
+                                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="📁 Windows Explorer Context Menu" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,2,8,2"/>
+                                                        <Border x:Name="ExplorerMenuStatusBadge" Padding="6,1" CornerRadius="4" Background="{DynamicResource BgTertiaryBrush}" VerticalAlignment="Center" Margin="0,2,0,2">
                                                             <TextBlock x:Name="ExplorerMenuStatusText" Text="Disabled" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                                         </Border>
-                                                    </StackPanel>
+                                                    </WrapPanel>
                                                     <TextBlock Text="Show 'Add to TriggerPoint' in Windows Explorer right-click context menu for files and folders to instantly create launch actions"
-                                                               FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,12,0" TextWrapping="Wrap"/>
+                                                               FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                                 </StackPanel>
                                                 <CheckBox x:Name="EnableExplorerMenuCheck"
                                                           Grid.Column="1"
@@ -1028,6 +1149,7 @@
                                             <!-- Portable Mode Cleanup on Exit -->
                                             <CheckBox x:Name="CleanupHostIntegrationOnExitCheck"
                                                       Content="Clean up context menu and host integrations on exit"
+                                                      Style="{StaticResource WrappingCheckBoxStyle}"
                                                       FontSize="11.5"
                                                       Margin="0,8,0,0"
                                                       Visibility="Collapsed"
@@ -1037,47 +1159,50 @@
 
                                     <CheckBox x:Name="ShowSuccessToastsCheck" 
                                               Content="Show toast notification on successful action execution" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13" 
                                               Margin="0,0,0,10"
                                               ToolTip="Displays a brief notification confirming action execution"/>
 
                                     <!-- Toast Notification Monitor Placement -->
                                     <StackPanel x:Name="ToastPlacementPanel" Margin="24,0,0,12">
-                                        <TextBlock Text="Notification Monitor Position" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="Notification Monitor Position" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                         <TextBlock Text="Select which display to anchor toast notifications on" 
-                                                   FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,1,0,6"/>
+                                                   FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,1,0,6" TextWrapping="Wrap"/>
                                         <ComboBox x:Name="ToastPlacementCombo" 
-                                                  Width="380" 
-                                                  HorizontalAlignment="Left"
+                                                  HorizontalAlignment="Stretch"
+                                                  MaxWidth="420"
                                                   FontSize="12">
-                                            <ComboBoxItem Content="Primary Monitor (Recommended — Windows standard, above taskbar)"/>
+                                            <ComboBoxItem Content="Primary Monitor (Recommended)"/>
                                             <ComboBoxItem Content="Active Monitor (Follows mouse cursor)"/>
                                         </ComboBox>
                                     </StackPanel>
 
                                     <!-- Window Startup & Open Placement -->
                                     <StackPanel Margin="0,4,0,14">
-                                        <TextBlock Text="Window Startup &amp; Open Location" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="Window Startup &amp; Open Location" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                         <TextBlock Text="Choose where TriggerPoint manager windows appear when launched" 
-                                                   FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,1,0,6"/>
+                                                   FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,1,0,6" TextWrapping="Wrap"/>
                                         <ComboBox x:Name="WindowPlacementCombo" 
-                                                  Width="380" 
-                                                  HorizontalAlignment="Left"
+                                                  HorizontalAlignment="Stretch"
+                                                  MaxWidth="420"
                                                   FontSize="12">
-                                            <ComboBoxItem Content="Remember Last Position (Default — Restores exact coordinates)"/>
+                                            <ComboBoxItem Content="Remember Last Position (Default)"/>
                                             <ComboBoxItem Content="Primary Display (Centered)"/>
-                                            <ComboBoxItem Content="Active Display at Mouse Pointer (Centered)"/>
+                                            <ComboBoxItem Content="Active Display at Cursor (Centered)"/>
                                         </ComboBox>
                                     </StackPanel>
 
                                     <CheckBox x:Name="ValidateOnStartupCheck" 
                                               Content="Validate shortcut file paths on startup" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13" 
                                               Margin="0,0,0,10"
                                               ToolTip="Checks if shortcut target files exist on disk when TriggerPoint starts and notifies you of broken links"/>
 
                                     <CheckBox x:Name="ConfirmRevertChangesCheck" 
                                               Content="Confirm before reverting unsaved changes to an item" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13" 
                                               Margin="0,0,0,4"
                                               ToolTip="Shows a confirmation dialog before discarding uncommitted edits to an action or folder"/>
@@ -1099,11 +1224,12 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                            <TextBlock Text="Serilog Diagnostics &amp; Logging" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                            <TextBlock Text="Serilog Diagnostics &amp; Logging" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                             <TextBlock Text="Dynamic runtime log level and automatic daily rolling file retention" 
                                                        FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <Button Grid.Column="1" 
+                                        <Button x:Name="OpenLogsFolderBtn"
+                                                Grid.Column="1" 
                                                 Content="📁 Open Logs Folder" 
                                                 Style="{StaticResource SecondaryButtonStyle}" 
                                                 FontSize="11.5" 
@@ -1122,7 +1248,7 @@
                                               ToolTip="Sets the minimum severity required to emit a log event">
                                         <ComboBoxItem Content="Verbose (Everything, detailed tracing)"/>
                                         <ComboBoxItem Content="Debug (Diagnostic &amp; internal events)"/>
-                                        <ComboBoxItem Content="Information (Standard application events - Recommended)" IsSelected="True"/>
+                                        <ComboBoxItem Content="Information (Standard events — Recommended)" IsSelected="True"/>
                                         <ComboBoxItem Content="Warning (Conflicts and non-fatal warnings)"/>
                                         <ComboBoxItem Content="Error (Exceptions and execution failures)"/>
                                         <ComboBoxItem Content="Fatal (Critical daemon errors only)"/>
@@ -1134,8 +1260,8 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="Log Retention Period (Days)" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="1" x:Name="RetentionDaysText" Text="7 days" FontWeight="Bold" FontSize="12.5" Foreground="{DynamicResource AccentBrush}"/>
+                                        <TextBlock Grid.Column="0" Text="Log Retention Period (Days)" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                        <TextBlock Grid.Column="1" x:Name="RetentionDaysText" Text="7 days" FontWeight="Bold" FontSize="12.5" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     </Grid>
                                     <ComboBox x:Name="RetentionDaysCombo" 
                                               Height="34" 
@@ -1156,8 +1282,8 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="Log File Split Threshold" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="1" x:Name="LogSplitThresholdText" Text="100 MB" FontWeight="Bold" FontSize="12.5" Foreground="{DynamicResource AccentBrush}"/>
+                                        <TextBlock Grid.Column="0" Text="Log File Split Threshold" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                        <TextBlock Grid.Column="1" x:Name="LogSplitThresholdText" Text="100 MB" FontWeight="Bold" FontSize="12.5" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     </Grid>
                                     <ComboBox x:Name="LogSplitThresholdCombo" 
                                               Height="34" 
@@ -1213,33 +1339,28 @@
                                             Padding="14,10"
                                             Margin="0,0,0,12"
                                             Visibility="Collapsed">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
-                                                    <TextBlock Text="🚀" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                                    <TextBlock x:Name="UpdateActionTitleText" 
-                                                               Text="TriggerPoint update is available" 
-                                                               FontWeight="Bold" 
-                                                               FontSize="13" 
-                                                               Foreground="{DynamicResource AccentBrush}"/>
-                                                </StackPanel>
-                                                <TextBlock x:Name="UpdateActionSubtitleText" 
-                                                           Text="A new version is ready to install with performance improvements and bug fixes." 
-                                                           FontSize="11.5" 
-                                                           Foreground="{DynamicResource TextSecondaryBrush}" 
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                <TextBlock Text="🚀" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="UpdateActionTitleText" 
+                                                           Text="TriggerPoint update is available" 
+                                                           FontWeight="Bold" 
+                                                           FontSize="13" 
+                                                           Foreground="{DynamicResource AccentBrush}"
                                                            TextWrapping="Wrap"/>
                                             </StackPanel>
-                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="UpdateActionSubtitleText" 
+                                                       Text="A new version is ready to install with performance improvements and bug fixes." 
+                                                       FontSize="11.5" 
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" 
+                                                       TextWrapping="Wrap"/>
+                                            <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
                                                 <Button x:Name="WhatsNewBtn"
                                                         Content="📋 What's New"
                                                         Style="{StaticResource SecondaryButtonStyle}"
                                                         FontSize="11.5"
                                                         Padding="10,5"
-                                                        Margin="0,0,8,0"
+                                                        Margin="0,0,8,4"
                                                         Click="WhatsNewBtn_Click"/>
                                                 <Button x:Name="InstallUpdateBtn"
                                                         Content="⚡ Install Update Now..."
@@ -1247,9 +1368,10 @@
                                                         FontSize="11.5"
                                                         FontWeight="SemiBold"
                                                         Padding="12,5"
+                                                        Margin="0,0,0,4"
                                                         Click="InstallUpdateBtn_Click"/>
-                                            </StackPanel>
-                                        </Grid>
+                                            </WrapPanel>
+                                        </StackPanel>
                                     </Border>
 
                                     <!-- Update Status Info Card -->
@@ -1272,31 +1394,31 @@
                                             <!-- Current Version -->
                                             <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,8,6">
                                                 <TextBlock Text="Current Version" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
-                                                <TextBlock x:Name="CurrentVersionInfoText" Text="v2.0.8" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                <TextBlock x:Name="CurrentVersionInfoText" Text="v2.0.8" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                             </StackPanel>
 
                                             <!-- Latest Version Found -->
                                             <StackPanel Grid.Row="0" Grid.Column="1" Margin="8,0,0,6">
                                                 <TextBlock Text="Latest Version Found" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
-                                                <TextBlock x:Name="LastVersionFoundText" Text="v2.0.8 (Up to date)" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                <TextBlock x:Name="LastVersionFoundText" Text="v2.0.8 (Up to date)" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                             </StackPanel>
 
                                             <!-- Last Checked Date/Time -->
                                             <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,4,0,0">
                                                 <TextBlock Text="Last Checked" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
-                                                <TextBlock x:Name="LastCheckedInfoText" Text="Never checked" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                <TextBlock x:Name="LastCheckedInfoText" Text="Never checked" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                             </StackPanel>
                                         </Grid>
                                     </Border>
 
                                     <!-- Release Notes & GitHub Action Bar -->
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
                                         <Button x:Name="ViewReleaseNotesBtn"
                                                 Content="📋 View Latest Release Notes"
                                                 Style="{StaticResource SecondaryButtonStyle}"
                                                 FontSize="11.5"
                                                 Padding="10,5"
-                                                Margin="0,0,8,0"
+                                                Margin="0,0,8,4"
                                                 ToolTip="View markdown release notes and changelog from GitHub"
                                                 Click="ViewReleaseNotesBtn_Click"/>
                                         <Button x:Name="ViewGitHubReleasesBtn"
@@ -1304,15 +1426,20 @@
                                                 Style="{StaticResource SecondaryButtonStyle}"
                                                 FontSize="11.5"
                                                 Padding="10,5"
+                                                Margin="0,0,0,4"
                                                 ToolTip="Open the TriggerPoint releases page on GitHub in your default browser"
                                                 Click="ViewGitHubReleasesBtn_Click"/>
-                                    </StackPanel>
+                                    </WrapPanel>
 
                                     <!-- Inline Check Status / Spinner -->
-                                    <StackPanel x:Name="UpdateCheckingPanel" Orientation="Horizontal" Margin="0,0,0,10" Visibility="Collapsed">
-                                        <TextBlock Text="⏳" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="UpdateCheckingStatusText" Text="Checking GitHub Releases for updates..." FontSize="12" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
-                                    </StackPanel>
+                                    <Grid x:Name="UpdateCheckingPanel" Margin="0,0,0,10" Visibility="Collapsed">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="⏳" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="1" x:Name="UpdateCheckingStatusText" Text="Checking GitHub Releases for updates..." FontSize="12" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    </Grid>
 
                                     <!-- Update Check Frequency -->
                                     <TextBlock Text="Update Check Frequency" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
@@ -1321,7 +1448,7 @@
                                               FontSize="13" 
                                               Margin="0,0,0,10"
                                               ToolTip="Specifies how often TriggerPoint checks for new releases">
-                                        <ComboBoxItem Content="On Every Startup (Check whenever TriggerPoint opens)"/>
+                                        <ComboBoxItem Content="On Every Startup (Check on app launch)"/>
                                         <ComboBoxItem Content="Daily (Every 24 hours - Recommended)"/>
                                         <ComboBoxItem Content="Weekly (Every 7 days)"/>
                                         <ComboBoxItem Content="Monthly (Every 30 days)"/>
@@ -1331,6 +1458,7 @@
                                     <!-- Silent Install Option -->
                                     <CheckBox x:Name="SilentInstallUpdatesCheck" 
                                               Content="Automatically restart TriggerPoint when update completes (silent installation)" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13" 
                                               Margin="0,0,0,8"
                                               ToolTip="Applies updates quietly without showing the installer setup wizard pages"/>
@@ -1338,6 +1466,7 @@
                                     <!-- Show Update Dialog on Manual Launch -->
                                     <CheckBox x:Name="ShowUpdateDialogOnStartupCheck" 
                                               Content="Prompt with update dialog when manually launching TriggerPoint" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13" 
                                               Margin="0,0,0,8"
                                               ToolTip="When TriggerPoint is launched manually and an update is available, displays the full update dialog. Automatically suppressed on Windows boot/restart in favor of the notification toast and Command Palette banner."/>
@@ -1345,6 +1474,7 @@
                                     <!-- Include Pre-release Builds -->
                                     <CheckBox x:Name="IncludePreReleasesCheck" 
                                               Content="Include Pre-Release / Beta versions" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13" 
                                               Margin="0,0,0,6"
                                               ToolTip="Enables notifications for experimental preview releases on GitHub"/>
@@ -1406,15 +1536,16 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock x:Name="StorageModeTitleText" Text="Storage Mode: Standard" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                    <Border x:Name="DataStorageModeBadge" Margin="8,0,0,0" Padding="6,1" CornerRadius="4" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="StorageModeTitleText" Text="Storage Mode: Standard" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,2,8,2"/>
+                                                    <Border x:Name="DataStorageModeBadge" Padding="6,1" CornerRadius="4" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" VerticalAlignment="Center" Margin="0,2,0,2">
                                                         <TextBlock x:Name="DataStorageModeBadgeText" Text="Installed" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
                                                     </Border>
-                                                </StackPanel>
+                                                </WrapPanel>
                                                 <TextBlock x:Name="DataDirectoryPathText" Text="Loading directory path..." FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
                                             </StackPanel>
-                                            <Button Grid.Column="1"
+                                            <Button x:Name="OpenDataFolderBtn"
+                                                    Grid.Column="1"
                                                     Content="📁 Open Folder"
                                                     Style="{StaticResource SecondaryButtonStyle}"
                                                     FontSize="11.5"
@@ -1427,10 +1558,11 @@
                                     <!-- Recycle Bin Retention Settings -->
                                     <TextBlock Text="Recycle Bin &amp; Retention" FontWeight="SemiBold" FontSize="13" Margin="0,4,0,4" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                     <TextBlock Text="Deleted actions and folders are kept in the Recycle Bin before being permanently removed." 
-                                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,10"/>
+                                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,10" TextWrapping="Wrap"/>
 
                                     <CheckBox x:Name="NeverDeleteRecycleCheck" 
                                               Content="Never automatically delete items (keep indefinitely)" 
+                                              Style="{StaticResource WrappingCheckBoxStyle}"
                                               FontSize="13" 
                                               Margin="0,0,0,8"
                                               Checked="NeverDeleteRecycleCheck_Changed"
@@ -1471,20 +1603,27 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="🗑" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                                <TextBlock x:Name="RecycleBinStatusText" 
+                                            <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="🗑" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Column="1"
+                                                           x:Name="RecycleBinStatusText" 
                                                            Text="Recycle Bin: 0 items" 
                                                            FontSize="12" 
                                                            Foreground="{DynamicResource TextSecondaryBrush}" 
-                                                           VerticalAlignment="Center"/>
-                                            </StackPanel>
+                                                           VerticalAlignment="Center"
+                                                           TextWrapping="Wrap"/>
+                                            </Grid>
                                             <Button Grid.Column="1"
                                                     x:Name="EmptyRecycleBinBtn"
                                                     Content="Empty Bin"
                                                     Style="{StaticResource SecondaryButtonStyle}"
                                                     FontSize="11.5"
                                                     Padding="8,3"
+                                                    VerticalAlignment="Center"
                                                     Click="EmptyRecycleBinBtn_Click"/>
                                         </Grid>
                                     </Border>
@@ -1498,14 +1637,20 @@
                                             CornerRadius="6" 
                                             Padding="10,8" 
                                             Margin="0,0,0,12">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="📊" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                            <TextBlock x:Name="BackupTelemetryText" 
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="📊" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1"
+                                                       x:Name="BackupTelemetryText" 
                                                        Text="Scanning configuration..." 
                                                        FontSize="12" 
                                                        Foreground="{DynamicResource TextSecondaryBrush}" 
-                                                       VerticalAlignment="Center"/>
-                                        </StackPanel>
+                                                       VerticalAlignment="Center"
+                                                       TextWrapping="Wrap"/>
+                                        </Grid>
                                     </Border>
 
                                     <!-- Buttons Row -->
@@ -1529,12 +1674,12 @@
                                             </StackPanel>
                                             <Button.ContextMenu>
                                                 <ContextMenu x:Name="ExportBackupContextMenu">
-                                                    <MenuItem x:Name="ExportFullBackupMenuItem" Click="ExportFullBackupMenuItem_Click">
+                                                    <MenuItem x:Name="ExportFullBackupMenuItem" Header="Complete Backup (Actions &amp; Settings)" Click="ExportFullBackupMenuItem_Click">
                                                         <MenuItem.Icon>
                                                             <TextBlock Text="📦" FontSize="13"/>
                                                         </MenuItem.Icon>
                                                     </MenuItem>
-                                                    <MenuItem x:Name="ExportTreeItemsMenuItem" Click="ExportTreeItemsMenuItem_Click">
+                                                    <MenuItem x:Name="ExportTreeItemsMenuItem" Header="All Actions &amp; Folders Only" Click="ExportTreeItemsMenuItem_Click">
                                                         <MenuItem.Icon>
                                                             <TextBlock Text="⚡" FontSize="13"/>
                                                         </MenuItem.Icon>
@@ -1568,117 +1713,130 @@
 
                         <!-- 7. Category 7: Productivity & Keystroke Savings Panel -->
                         <StackPanel x:Name="CategoryProductivityPanel" Visibility="Collapsed">
-                            <!-- Time Horizon Selector Bar -->
+                            <!-- Time Horizon Selector & Typing Speed Calibration Bar -->
                             <Border Background="{DynamicResource BgSecondaryBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}"
                                     BorderThickness="1"
                                     CornerRadius="8"
-                                    Padding="10,8"
+                                    Padding="10,6"
                                     Margin="0,0,0,12">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-
-                                    <TextBlock Grid.Column="0" Text="Time Horizon:" 
-                                               FontSize="12" FontWeight="SemiBold" 
-                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                               VerticalAlignment="Center" Margin="0,0,10,0"/>
-
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <RadioButton x:Name="HorizonTodayRadio" Content="Today" Style="{StaticResource RadioPillStyle}" GroupName="ProductivityHorizonGroup" IsChecked="True" Checked="ProductivityHorizon_Checked" Margin="0,0,4,0"/>
-                                        <RadioButton x:Name="Horizon7DaysRadio" Content="7 Days" Style="{StaticResource RadioPillStyle}" GroupName="ProductivityHorizonGroup" Checked="ProductivityHorizon_Checked" Margin="0,0,4,0"/>
-                                        <RadioButton x:Name="Horizon30DaysRadio" Content="30 Days" Style="{StaticResource RadioPillStyle}" GroupName="ProductivityHorizonGroup" Checked="ProductivityHorizon_Checked" Margin="0,0,4,0"/>
-                                        <RadioButton x:Name="Horizon1YearRadio" Content="1 Year" Style="{StaticResource RadioPillStyle}" GroupName="ProductivityHorizonGroup" Checked="ProductivityHorizon_Checked" Margin="0,0,4,0"/>
-                                        <RadioButton x:Name="HorizonAllTimeRadio" Content="All Time" Style="{StaticResource RadioPillStyle}" GroupName="ProductivityHorizonGroup" Checked="ProductivityHorizon_Checked"/>
-                                    </StackPanel>
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,14,2">
+                                        <TextBlock Text="Time Horizon:" 
+                                                   FontSize="12" FontWeight="SemiBold" 
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   VerticalAlignment="Center" Margin="0,2,8,2"/>
+                                        <RadioButton x:Name="HorizonTodayRadio" Content="Today" Style="{StaticResource RadioPillStyle}" GroupName="ProductivityHorizonGroup" IsChecked="True" Checked="ProductivityHorizon_Checked" Margin="0,2,4,2"/>
+                                        <RadioButton x:Name="Horizon7DaysRadio" Content="7 Days" Style="{StaticResource RadioPillStyle}" GroupName="ProductivityHorizonGroup" Checked="ProductivityHorizon_Checked" Margin="0,2,4,2"/>
+                                        <RadioButton x:Name="Horizon30DaysRadio" Content="30 Days" Style="{StaticResource RadioPillStyle}" GroupName="ProductivityHorizonGroup" Checked="ProductivityHorizon_Checked" Margin="0,2,4,2"/>
+                                        <RadioButton x:Name="Horizon1YearRadio" Content="1 Year" Style="{StaticResource RadioPillStyle}" GroupName="ProductivityHorizonGroup" Checked="ProductivityHorizon_Checked" Margin="0,2,4,2"/>
+                                        <RadioButton x:Name="HorizonAllTimeRadio" Content="All Time" Style="{StaticResource RadioPillStyle}" GroupName="ProductivityHorizonGroup" Checked="ProductivityHorizon_Checked" Margin="0,2,0,2"/>
+                                    </WrapPanel>
 
                                     <!-- Typing Speed Calibration Input -->
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,2"
                                                 ToolTip="Your estimated typing speed in words per minute (WPM). This is used to calculate estimated hours saved: Keystrokes Saved ÷ (WPM × 5 chars/word) ÷ 60 minutes.">
                                         <TextBlock Text="Typing Speed:" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                         <TextBox x:Name="ProductivityWpmBox" Width="44" Height="26" FontSize="11.5" TextAlignment="Center" Text="40" VerticalContentAlignment="Center" LostFocus="ProductivityWpmBox_LostFocus" KeyDown="ProductivityWpmBox_KeyDown"
                                                  ToolTip="Your estimated typing speed in words per minute (WPM). This is used to calculate estimated hours saved: Keystrokes Saved ÷ (WPM × 5 chars/word) ÷ 60 minutes."/>
                                         <TextBlock Text="WPM" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="4,0,0,0"/>
+                                        <Button x:Name="TestTypingSpeedBtn"
+                                                Content="Test Speed"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Height="26"
+                                                FontSize="11"
+                                                Padding="8,0"
+                                                Margin="8,0,0,0"
+                                                VerticalAlignment="Center"
+                                                ToolTip="Take a quick typing speed test to measure and set your WPM automatically"
+                                                Click="TestTypingSpeedBtn_Click"/>
                                     </StackPanel>
-                                </Grid>
+                                </WrapPanel>
                             </Border>
 
-                            <!-- 4 Key Metric Cards -->
-                            <Grid Margin="0,0,0,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="8"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="8"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="8"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-
+                            <!-- 4 Key Metric Cards (4 columns when wide, 2x2 when narrow) -->
+                            <UniformGrid x:Name="ProductivityMetricsGrid" Columns="4" Margin="-4,0,-4,8">
                                 <!-- Card 1: Keystrokes Saved -->
-                                <Border Grid.Column="0" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="4">
                                     <StackPanel>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                            <TextBlock Text="⌨️" FontSize="12" Margin="0,0,5,0"/>
-                                            <TextBlock Text="Keystrokes" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                        </StackPanel>
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="⌨️" FontSize="12" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="Keystrokes" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        </Grid>
                                         <TextBlock x:Name="MetricKeystrokesSavedText" Text="0" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>
-                                        <TextBlock Text="chars saved" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                                        <TextBlock Text="chars saved" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Card 2: Hours Saved -->
-                                <Border Grid.Column="2" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="4">
                                     <StackPanel>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                            <TextBlock Text="⏱️" FontSize="12" Margin="0,0,5,0"/>
-                                            <TextBlock Text="Time Saved" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                        </StackPanel>
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="⏱️" FontSize="12" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="Time Saved" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        </Grid>
                                         <TextBlock x:Name="MetricHoursSavedText" Text="0.0 hrs" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>
-                                        <TextBlock x:Name="MetricTypingWpmSubtext" Text="@ 40 WPM" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                                        <TextBlock x:Name="MetricTypingWpmSubtext" Text="@ 40 WPM" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Card 3: Snippets Expanded -->
-                                <Border Grid.Column="4" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="4">
                                     <StackPanel>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                            <TextBlock Text="⚡" FontSize="12" Margin="0,0,5,0"/>
-                                            <TextBlock Text="Snippets" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                        </StackPanel>
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="⚡" FontSize="12" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="Snippets" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        </Grid>
                                         <TextBlock x:Name="MetricSnippetsExpandedText" Text="0" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBlock Text="expansions" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                                        <TextBlock Text="expansions" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Card 4: Hotkeys Fired -->
-                                <Border Grid.Column="6" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="4">
                                     <StackPanel>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                            <TextBlock Text="🎯" FontSize="12" Margin="0,0,5,0"/>
-                                            <TextBlock Text="Hotkeys" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                        </StackPanel>
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="🎯" FontSize="12" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="Hotkeys" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        </Grid>
                                         <TextBlock x:Name="MetricHotkeysFiredText" Text="0" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBlock Text="shortcuts pressed" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                                        <TextBlock Text="shortcuts pressed" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
-                            </Grid>
+                            </UniformGrid>
 
-                            <!-- Dual Rankings: Top by Count & Top by Volume -->
-                            <Grid Margin="0,0,0,12">
+                            <!-- Dual Rankings: Top by Count & Top by Volume (2 columns when wide, stacked when narrow) -->
+                            <Grid x:Name="ProductivityRankingsGrid" Margin="0,0,0,12">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition x:Name="ProductivityRankingsSpacerCol" Width="10"/>
+                                    <ColumnDefinition x:Name="ProductivityRankingsRightCol" Width="*"/>
                                 </Grid.ColumnDefinitions>
 
                                 <!-- Left: Top Snippets by Frequency -->
-                                <Border Grid.Column="0" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12">
+                                <Border x:Name="TopSnippetsByCountCard" Grid.Row="0" Grid.Column="0" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12">
                                     <StackPanel>
-                                        <TextBlock Text="🏆 Top Snippets by Frequency" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <TextBlock Text="🏆 Top Snippets by Frequency" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                         <ItemsControl x:Name="TopSnippetsByCountItemsControl">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
@@ -1687,7 +1845,7 @@
                                                             <ColumnDefinition Width="*"/>
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                                         <Border Grid.Column="1" Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="6,1" VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding Count, StringFormat='{}{0}×'}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
                                                         </Border>
@@ -1695,14 +1853,14 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
-                                        <TextBlock x:Name="NoSnippetsByCountText" Text="No snippet expansion telemetry recorded yet for this period." FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" FontStyle="Italic" Margin="0,6,0,0" Visibility="Collapsed"/>
+                                        <TextBlock x:Name="NoSnippetsByCountText" Text="No snippet expansion telemetry recorded yet for this period." FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" FontStyle="Italic" Margin="0,6,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Right: Top Snippets by Volume (Keystrokes Saved) -->
-                                <Border Grid.Column="2" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12">
+                                <Border x:Name="TopSnippetsByVolumeCard" Grid.Row="0" Grid.Column="2" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12">
                                     <StackPanel>
-                                        <TextBlock Text="🚀 Top Snippets by Typing Volume" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <TextBlock Text="🚀 Top Snippets by Typing Volume" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                         <ItemsControl x:Name="TopSnippetsByVolumeItemsControl">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
@@ -1711,7 +1869,7 @@
                                                             <ColumnDefinition Width="*"/>
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                                         <Border Grid.Column="1" Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="6,1" VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding KeystrokesSaved, StringFormat='{}{0:N0} keys'}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                                         </Border>
@@ -1719,7 +1877,7 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
-                                        <TextBlock x:Name="NoSnippetsByVolumeText" Text="No typing volume savings recorded yet for this period." FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" FontStyle="Italic" Margin="0,6,0,0" Visibility="Collapsed"/>
+                                        <TextBlock x:Name="NoSnippetsByVolumeText" Text="No typing volume savings recorded yet for this period." FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" FontStyle="Italic" Margin="0,6,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
                             </Grid>
@@ -1732,8 +1890,8 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="📊 Peak Productivity Hours (24-Hour Distribution)" FontSize="12" FontWeight="SemiBold"/>
-                                        <TextBlock Grid.Column="1" x:Name="PeakHourSummaryText" Text="Peak hour: --" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        <TextBlock Grid.Column="0" Text="📊 Peak Productivity Hours (24-Hour Distribution)" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="1" x:Name="PeakHourSummaryText" Text="Peak hour: --" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                                     </Grid>
 
                                     <!-- 24-Column Bar Graph Container -->
@@ -1791,7 +1949,7 @@
                                     </Grid>
 
                                     <!-- Global Hotkey -->
-                                    <Grid Margin="0,6,0,0">
+                                    <Grid x:Name="ClipboardHotkeyRow" Margin="0,6,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
@@ -1800,7 +1958,7 @@
                                             <TextBlock Text="Clipboard Palette Shortcut" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                             <TextBlock Text="Opens the Command Palette directly focused on Clipboard History (@clip)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <controls:HotkeyRecorderControl Grid.Column="1" x:Name="ClipboardHotkeyRecorder" Width="200" VerticalAlignment="Center"/>
+                                        <controls:HotkeyRecorderControl Grid.Column="1" x:Name="ClipboardHotkeyRecorder" Width="175" VerticalAlignment="Center"/>
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -1808,58 +1966,107 @@
                             <!-- Section: Limits & Retention -->
                             <TextBlock Text="Limits &amp; Retention" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,8"/>
 
-                            <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,12">
+                            <Border x:Name="ClipboardLimitsCard" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
                                     <!-- Max Items -->
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="150"/>
+                                            <ColumnDefinition Width="185"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="Maximum Clips Retained" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                            <TextBlock Text="Older unpinned clips are automatically trimmed when capacity is reached (5 - 500)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Older unpinned clips are automatically trimmed when capacity is reached (5 - 50,000, or Unlimited)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <ComboBox Grid.Column="1" x:Name="ClipboardMaxItemsCombo" VerticalAlignment="Center">
-                                            <ComboBoxItem Content="25 items" Tag="25"/>
-                                            <ComboBoxItem Content="50 items" Tag="50"/>
-                                            <ComboBoxItem Content="100 items" Tag="100"/>
-                                            <ComboBoxItem Content="200 items" Tag="200"/>
-                                            <ComboBoxItem Content="500 items" Tag="500"/>
-                                        </ComboBox>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <ComboBox x:Name="ClipboardMaxItemsCombo" FontSize="12" SelectionChanged="ClipboardLimitCombo_SelectionChanged">
+                                                <ComboBoxItem Content="25 clips" Tag="25"/>
+                                                <ComboBoxItem Content="50 clips" Tag="50"/>
+                                                <ComboBoxItem Content="100 clips" Tag="100"/>
+                                                <ComboBoxItem Content="250 clips" Tag="250"/>
+                                                <ComboBoxItem Content="500 clips" Tag="500"/>
+                                                <ComboBoxItem Content="1,000 clips" Tag="1000"/>
+                                                <ComboBoxItem Content="2,500 clips" Tag="2500"/>
+                                                <ComboBoxItem Content="5,000 clips" Tag="5000"/>
+                                                <ComboBoxItem Content="Unlimited" Tag="0"/>
+                                                <ComboBoxItem Content="Custom..." Tag="custom"/>
+                                            </ComboBox>
+                                            <StackPanel x:Name="ClipboardMaxItemsCustomPanel" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0" Visibility="Collapsed">
+                                                <TextBox x:Name="ClipboardMaxItemsCustomInput" Width="90" MaxLength="5" VerticalContentAlignment="Center" PreviewTextInput="NumericOnly_PreviewTextInput" TextChanged="ClipboardCustomLimitInput_TextChanged"/>
+                                                <TextBlock Text="clips" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Max Total Storage -->
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="185"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                            <TextBlock Text="Maximum Total Storage" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Oldest unpinned clips are automatically trimmed when total storage exceeds this threshold (favorited clips are preserved)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <ComboBox x:Name="ClipboardMaxStorageCombo" FontSize="12" SelectionChanged="ClipboardLimitCombo_SelectionChanged">
+                                                <ComboBoxItem Content="Unlimited" Tag="0"/>
+                                                <ComboBoxItem Content="50 MB" Tag="50"/>
+                                                <ComboBoxItem Content="100 MB" Tag="100"/>
+                                                <ComboBoxItem Content="250 MB" Tag="250"/>
+                                                <ComboBoxItem Content="500 MB" Tag="500"/>
+                                                <ComboBoxItem Content="1 GB" Tag="1024"/>
+                                                <ComboBoxItem Content="2 GB" Tag="2048"/>
+                                                <ComboBoxItem Content="Custom..." Tag="custom"/>
+                                            </ComboBox>
+                                            <StackPanel x:Name="ClipboardMaxStorageCustomPanel" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0" Visibility="Collapsed">
+                                                <TextBox x:Name="ClipboardMaxStorageCustomInput" Width="90" MaxLength="5" VerticalContentAlignment="Center" PreviewTextInput="NumericOnly_PreviewTextInput" TextChanged="ClipboardCustomLimitInput_TextChanged"/>
+                                                <TextBlock Text="MB" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                            </StackPanel>
+                                        </StackPanel>
                                     </Grid>
 
                                     <!-- Retention Days -->
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="150"/>
+                                            <ColumnDefinition Width="185"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="History Retention Period" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                            <TextBlock Text="Clips older than this duration are automatically purged (pinned clips are preserved)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Clips older than this duration are automatically purged (favorited clips are preserved)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <ComboBox Grid.Column="1" x:Name="ClipboardRetentionDaysCombo" VerticalAlignment="Center">
-                                            <ComboBoxItem Content="3 days" Tag="3"/>
-                                            <ComboBoxItem Content="7 days" Tag="7"/>
-                                            <ComboBoxItem Content="14 days" Tag="14"/>
-                                            <ComboBoxItem Content="30 days" Tag="30"/>
-                                            <ComboBoxItem Content="90 days" Tag="90"/>
-                                            <ComboBoxItem Content="Keep Forever (1 year)" Tag="365"/>
-                                        </ComboBox>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <ComboBox x:Name="ClipboardRetentionDaysCombo" FontSize="12" SelectionChanged="ClipboardLimitCombo_SelectionChanged">
+                                                <ComboBoxItem Content="1 day" Tag="1"/>
+                                                <ComboBoxItem Content="3 days" Tag="3"/>
+                                                <ComboBoxItem Content="7 days" Tag="7"/>
+                                                <ComboBoxItem Content="14 days" Tag="14"/>
+                                                <ComboBoxItem Content="30 days" Tag="30"/>
+                                                <ComboBoxItem Content="90 days" Tag="90"/>
+                                                <ComboBoxItem Content="6 months (180 days)" Tag="180"/>
+                                                <ComboBoxItem Content="1 year (365 days)" Tag="365"/>
+                                                <ComboBoxItem Content="Forever (Never expire)" Tag="0"/>
+                                                <ComboBoxItem Content="Custom..." Tag="custom"/>
+                                            </ComboBox>
+                                            <StackPanel x:Name="ClipboardRetentionDaysCustomPanel" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0" Visibility="Collapsed">
+                                                <TextBox x:Name="ClipboardRetentionDaysCustomInput" Width="90" MaxLength="4" VerticalContentAlignment="Center" PreviewTextInput="NumericOnly_PreviewTextInput" TextChanged="ClipboardCustomLimitInput_TextChanged"/>
+                                                <TextBlock Text="days" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                            </StackPanel>
+                                        </StackPanel>
                                     </Grid>
 
                                     <!-- Max Item Size -->
                                     <Grid Margin="0,0,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="150"/>
+                                            <ColumnDefinition Width="185"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                            <TextBlock Text="Maximum Clip Size" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Maximum Single Clip Size" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                             <TextBlock Text="Single images or large payloads exceeding this limit will not be saved (1 - 50 MB)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <ComboBox Grid.Column="1" x:Name="ClipboardMaxItemSizeCombo" VerticalAlignment="Center">
+                                        <ComboBox Grid.Column="1" x:Name="ClipboardMaxItemSizeCombo" FontSize="12" VerticalAlignment="Center">
                                             <ComboBoxItem Content="5 MB" Tag="5"/>
                                             <ComboBoxItem Content="10 MB (Default)" Tag="10"/>
                                             <ComboBoxItem Content="25 MB" Tag="25"/>
@@ -1873,23 +2080,19 @@
                             <TextBlock Text="Storage &amp; Maintenance" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,8"/>
 
                             <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,12">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                            <TextBlock Text="Disk Storage Used: " FontSize="12.5" FontWeight="SemiBold"/>
-                                            <TextBlock x:Name="ClipboardStorageUsedText" Text="Calculating..." FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>
-                                        </StackPanel>
-                                        <TextBlock Text="Metadata is stored in clipboard_history.json and image artifacts are stored in clips/" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button x:Name="OpenClipsFolderBtn" Content="Open Folder" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,8,0" Click="OpenClipsFolderBtn_Click"/>
-                                        <Button x:Name="PurgeClipboardBtn" Content="Purge History..." Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Click="PurgeClipboardBtn_Click"/>
-                                    </StackPanel>
-                                </Grid>
+                                <StackPanel>
+                                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <TextBlock Text="Disk Storage Used: " FontSize="12.5" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="ClipboardStorageUsedText" Text="Calculating..." FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>
+                                        <TextBlock x:Name="ClipboardItemCountSummaryText" Text="" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                    </WrapPanel>
+                                    <ProgressBar x:Name="ClipboardStorageProgressBar" Height="4" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" Background="{DynamicResource BgTertiaryBrush}" Foreground="{DynamicResource AccentBrush}" BorderThickness="0" Margin="0,2,0,6"/>
+                                    <TextBlock Text="Metadata is stored in clipboard_history.json and image artifacts are stored in clips/" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                                    <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                        <Button x:Name="OpenClipsFolderBtn" Content="Open Folder" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,8,4" Click="OpenClipsFolderBtn_Click"/>
+                                        <Button x:Name="PurgeClipboardBtn" Content="Purge History..." Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,0,4" Click="PurgeClipboardBtn_Click"/>
+                                    </WrapPanel>
+                                </StackPanel>
                             </Border>
                         </StackPanel>
 
@@ -1906,8 +2109,8 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                            <TextBlock Text="Default Password Length" FontSize="12.5" FontWeight="SemiBold"/>
-                                            <TextBlock Text="Length used when running 'pass' without specifying an explicit length" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <TextBlock Text="Default Password Length" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Length used when running 'pass' without specifying an explicit length" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                         </StackPanel>
                                         <TextBlock Grid.Column="1" x:Name="PasswordLengthText" Text="16 chars" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     </Grid>
@@ -1915,21 +2118,29 @@
 
                                     <!-- Character Sets -->
                                     <TextBlock Text="Character Sets Included by Default" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
-                                    <Grid Margin="0,0,0,6">
+                                    <Grid x:Name="PasswordCharacterSetsGrid" Margin="0,0,0,6">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
-                                            <CheckBox x:Name="PasswordIncludeUppercaseCheck" Content="Uppercase Letters (A-Z)" IsChecked="True" Margin="0,0,0,6"/>
-                                            <CheckBox x:Name="PasswordIncludeLowercaseCheck" Content="Lowercase Letters (a-z)" IsChecked="True" Margin="0,0,0,6"/>
-                                            <CheckBox x:Name="PasswordIncludeDigitsCheck" Content="Digits (0-9)" IsChecked="True" Margin="0,0,0,6"/>
+                                            <CheckBox x:Name="PasswordIncludeUppercaseCheck" Content="Uppercase Letters (A-Z)" Style="{StaticResource WrappingCheckBoxStyle}" IsChecked="True" Margin="0,0,10,6"/>
+                                            <CheckBox x:Name="PasswordIncludeLowercaseCheck" Content="Lowercase Letters (a-z)" Style="{StaticResource WrappingCheckBoxStyle}" IsChecked="True" Margin="0,0,10,6"/>
+                                            <CheckBox x:Name="PasswordIncludeDigitsCheck" Content="Digits (0-9)" Style="{StaticResource WrappingCheckBoxStyle}" IsChecked="True" Margin="0,0,10,6"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1">
-                                            <CheckBox x:Name="PasswordIncludeSpecialCheck" Content="Special Symbols (!@#$...)" IsChecked="True" Margin="0,0,0,6"/>
-                                            <CheckBox x:Name="PasswordExcludeAmbiguousCheck" Content="Exclude Ambiguous (1, l, I, 0, O)" IsChecked="True" Margin="0,0,0,6"/>
+                                            <CheckBox x:Name="PasswordIncludeSpecialCheck" Content="Special Symbols (!@#$...)" Style="{StaticResource WrappingCheckBoxStyle}" IsChecked="True" Margin="0,0,0,6"/>
+                                            <CheckBox x:Name="PasswordExcludeAmbiguousCheck" Content="Exclude Ambiguous (1, l, I, 0, O)" Style="{StaticResource WrappingCheckBoxStyle}" IsChecked="True" Margin="0,0,0,6"/>
                                         </StackPanel>
                                     </Grid>
+
+                                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,8,0,8" SnapsToDevicePixels="True"/>
+                                    <Border Background="{DynamicResource BgTertiaryBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2,0,0,0" CornerRadius="4" Padding="10,7">
+                                        <StackPanel>
+                                            <TextBlock Text="PREVIEW" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,2"/>
+                                            <TextBlock x:Name="PreviewPasswordText" FontFamily="Cascadia Code, Consolas, Courier New" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </Border>
 
@@ -1944,8 +2155,8 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                            <TextBlock Text="Default Word Count" FontSize="12.5" FontWeight="SemiBold"/>
-                                            <TextBlock Text="Number of random words used when running 'phrase' (2 - 12 words)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <TextBlock Text="Default Word Count" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Number of random words used when running 'phrase' (2 - 12 words)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                         </StackPanel>
                                         <TextBlock Grid.Column="1" x:Name="PassphraseWordCountText" Text="4 words" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     </Grid>
@@ -1955,13 +2166,13 @@
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="180"/>
+                                            <ColumnDefinition Width="175"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                            <TextBlock Text="Word Separator" FontSize="12.5" FontWeight="SemiBold"/>
-                                            <TextBlock Text="Character placed between words" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <TextBlock Text="Word Separator" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Character placed between words" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <ComboBox Grid.Column="1" x:Name="PassphraseSeparatorCombo" VerticalAlignment="Center">
+                                        <ComboBox Grid.Column="1" x:Name="PassphraseSeparatorCombo" FontSize="12" VerticalAlignment="Center">
                                             <ComboBoxItem Content="Hyphen (-)" Tag="Hyphen"/>
                                             <ComboBoxItem Content="Underscore (_)" Tag="Underscore"/>
                                             <ComboBoxItem Content="Space ( )" Tag="Space"/>
@@ -1975,8 +2186,8 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
-                                        <CheckBox Grid.Column="0" x:Name="PassphraseCapitalizeCheck" Content="Capitalize Each Word (PascalCase)" IsChecked="False"/>
-                                        <CheckBox Grid.Column="1" x:Name="PassphraseIncludeNumberCheck" Content="Append Trailing Number (e.g. 42)" IsChecked="False"/>
+                                        <CheckBox Grid.Column="0" x:Name="PassphraseCapitalizeCheck" Content="Capitalize Each Word (PascalCase)" Style="{StaticResource WrappingCheckBoxStyle}" IsChecked="False" Margin="0,0,10,0"/>
+                                        <CheckBox Grid.Column="1" x:Name="PassphraseIncludeNumberCheck" Content="Append Trailing Number (e.g. 42)" Style="{StaticResource WrappingCheckBoxStyle}" IsChecked="False"/>
                                     </Grid>
 
                                     <!-- 1337 / Leetspeak & Phonetic Substitutions -->
@@ -1984,60 +2195,78 @@
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="220"/>
+                                            <ColumnDefinition Width="200"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                            <TextBlock Text="Substitution Mode" FontSize="12.5" FontWeight="SemiBold"/>
-                                            <TextBlock Text="Visual (A→4, E→3, S→5) or Phonetic (before→b4, great→gr8, to→2)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <TextBlock Text="Substitution Mode" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Visual (A→4, E→3, S→5) or Phonetic (before→b4, great→gr8, to→2)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <ComboBox Grid.Column="1" x:Name="PassphraseLeetModeCombo" VerticalAlignment="Center">
-                                            <ComboBoxItem Content="Disabled (Standard Diceware)" Tag="None"/>
-                                            <ComboBoxItem Content="Basic (Visual: A→4, E→3, S→5)" Tag="Visual"/>
+                                        <ComboBox Grid.Column="1" x:Name="PassphraseLeetModeCombo" FontSize="12" VerticalAlignment="Center">
+                                            <ComboBoxItem Content="Disabled (Standard)" Tag="None"/>
+                                            <ComboBoxItem Content="Visual (A→4, E→3, S→5)" Tag="Visual"/>
                                             <ComboBoxItem Content="Phonetic (b4, gr8, 2, 1)" Tag="Phonetic"/>
                                             <ComboBoxItem Content="Both (Phonetic + Visual)" Tag="Combined"/>
                                         </ComboBox>
                                     </Grid>
 
-                                    <Grid Margin="0,0,0,4">
+                                    <Grid x:Name="PassphraseLeetIntensityRow" Margin="0,0,0,4">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="220"/>
+                                            <ColumnDefinition Width="200"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                            <TextBlock Text="Substitution Intensity" FontSize="12.5" FontWeight="SemiBold"/>
-                                            <TextBlock Text="Controls what percentage of matching patterns are replaced" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <TextBlock Text="Substitution Intensity" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Controls what percentage of matching patterns are replaced" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <ComboBox Grid.Column="1" x:Name="PassphraseLeetIntensityCombo" VerticalAlignment="Center">
-                                            <ComboBoxItem Content="Light (~25% subtle)" Tag="Light"/>
-                                            <ComboBoxItem Content="Moderate (~50% balanced)" Tag="Moderate"/>
-                                            <ComboBoxItem Content="Aggressive (100% full)" Tag="Aggressive"/>
+                                        <ComboBox Grid.Column="1" x:Name="PassphraseLeetIntensityCombo" FontSize="12" VerticalAlignment="Center">
+                                            <ComboBoxItem Content="Light (~25%)" Tag="Light"/>
+                                            <ComboBoxItem Content="Moderate (~50%)" Tag="Moderate"/>
+                                            <ComboBoxItem Content="Aggressive (100%)" Tag="Aggressive"/>
                                         </ComboBox>
                                     </Grid>
+
+                                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,8,0,8" SnapsToDevicePixels="True"/>
+                                    <Border Background="{DynamicResource BgTertiaryBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2,0,0,0" CornerRadius="4" Padding="10,7">
+                                        <StackPanel>
+                                            <TextBlock Text="PREVIEW" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,2"/>
+                                            <TextBlock x:Name="PreviewPassphraseText" FontFamily="Cascadia Code, Consolas, Courier New" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </Border>
 
                             <!-- Section: GUID / UUID Defaults -->
                             <TextBlock Text="GUID &amp; UUID Defaults" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,8"/>
                             <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,12">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="240"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                        <TextBlock Text="Default GUID Format" FontSize="12.5" FontWeight="SemiBold"/>
-                                        <TextBlock Text="Format applied when typing 'guid' without format arguments" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    </StackPanel>
-                                    <ComboBox Grid.Column="1" x:Name="GuidFormatCombo" VerticalAlignment="Center">
-                                        <ComboBoxItem Content="Standard Hyphenated" Tag="StandardHyphenated"/>
-                                        <ComboBoxItem Content="Uppercase Hyphenated" Tag="Uppercase"/>
-                                        <ComboBoxItem Content="No Hyphens (32-hex)" Tag="NoHyphens"/>
-                                        <ComboBoxItem Content="Braced {guid}" Tag="Braced"/>
-                                        <ComboBoxItem Content="Parentheses (guid)" Tag="Parentheses"/>
-                                        <ComboBoxItem Content="Base64 URL-Safe (22-char)" Tag="Base64UrlSafe"/>
-                                        <ComboBoxItem Content="Version 7 UUID (Time-ordered)" Tag="UuidV7"/>
-                                    </ComboBox>
-                                </Grid>
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="200"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                            <TextBlock Text="Default GUID Format" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Format applied when typing 'guid' without format arguments" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <ComboBox Grid.Column="1" x:Name="GuidFormatCombo" FontSize="12" VerticalAlignment="Center">
+                                            <ComboBoxItem Content="Standard Hyphenated" Tag="StandardHyphenated"/>
+                                            <ComboBoxItem Content="Uppercase Hyphenated" Tag="Uppercase"/>
+                                            <ComboBoxItem Content="No Hyphens (32-hex)" Tag="NoHyphens"/>
+                                            <ComboBoxItem Content="Braced {guid}" Tag="Braced"/>
+                                            <ComboBoxItem Content="Parentheses (guid)" Tag="Parentheses"/>
+                                            <ComboBoxItem Content="Base64 URL-Safe (22 chars)" Tag="Base64UrlSafe"/>
+                                            <ComboBoxItem Content="UUID v7 (Time-ordered)" Tag="UuidV7"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,10,0,8" SnapsToDevicePixels="True"/>
+                                    <Border Background="{DynamicResource BgTertiaryBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2,0,0,0" CornerRadius="4" Padding="10,7">
+                                        <StackPanel>
+                                            <TextBlock Text="PREVIEW" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,2"/>
+                                            <TextBlock x:Name="PreviewGuidText" FontFamily="Cascadia Code, Consolas, Courier New" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
                             </Border>
 
                             <!-- Section: Candidate Count & Regeneration -->
@@ -2050,50 +2279,78 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                            <TextBlock Text="Default Candidate Count" FontSize="12.5" FontWeight="SemiBold"/>
-                                            <TextBlock Text="Batch size generated for the candidate drawer (1 - 25 candidates)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <TextBlock Text="Default Candidate Count" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Batch size generated for the candidate drawer (1 - 25 candidates)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                         </StackPanel>
                                         <TextBlock Grid.Column="1" x:Name="GeneratorCandidateCountText" Text="10 candidates" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     </Grid>
                                     <Slider x:Name="GeneratorCandidateCountSlider" Minimum="1" Maximum="25" Value="10" IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,0,0,6"/>
-                                    <TextBlock Text="💡 Tip: You can press Tab or F5 in the Command Palette or click 🔄 to regenerate results in-place without re-typing your query." FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <TextBlock Text="💡 Tip: You can press Tab or F5 in the Command Palette or click 🔄 to regenerate results in-place without re-typing your query." FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
+                        </StackPanel>
 
-                            <!-- Section: Live Preview -->
-                            <TextBlock Text="Live Preview" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,8"/>
-                            <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <Grid Margin="0,0,0,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="90"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="Password:" FontWeight="SemiBold" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                        <TextBox Grid.Column="1" x:Name="PreviewPasswordText" IsReadOnly="True" FontFamily="Consolas, Courier New" FontSize="12" Padding="6,4" Background="{DynamicResource BgPrimaryBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrush}"/>
-                                    </Grid>
-
-                                    <Grid Margin="0,0,0,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="90"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="Passphrase:" FontWeight="SemiBold" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                        <TextBox Grid.Column="1" x:Name="PreviewPassphraseText" IsReadOnly="True" FontFamily="Consolas, Courier New" FontSize="12" Padding="6,4" Background="{DynamicResource BgPrimaryBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrush}"/>
-                                    </Grid>
-
-                                    <Grid Margin="0,0,0,10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="90"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="GUID:" FontWeight="SemiBold" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                        <TextBox Grid.Column="1" x:Name="PreviewGuidText" IsReadOnly="True" FontFamily="Consolas, Courier New" FontSize="12" Padding="6,4" Background="{DynamicResource BgPrimaryBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrush}"/>
-                                    </Grid>
-
-                                    <Button x:Name="RefreshGeneratorPreviewBtn" Content="🔄 Refresh Live Sample" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Padding="12,5" Click="RefreshGeneratorPreviewBtn_Click"/>
-                                </StackPanel>
-                            </Border>
+                        <!-- Matching Settings Search Results Panel -->
+                        <StackPanel x:Name="SearchResultsListPanel" Visibility="Collapsed" Margin="0,0,0,12">
+                            <ListBox x:Name="SearchResultsListBox"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     PreviewKeyDown="SearchResultsListBox_PreviewKeyDown">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        <Setter Property="Padding" Value="0"/>
+                                        <Setter Property="Margin" Value="0,0,0,6"/>
+                                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <Border x:Name="CardBorder"
+                                                            Background="{DynamicResource BgPrimaryBrush}"
+                                                            BorderBrush="{DynamicResource BorderBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="8"
+                                                            Padding="14,10"
+                                                            Cursor="Hand"
+                                                            MouseLeftButtonUp="SearchResultCard_MouseLeftButtonUp">
+                                                        <ContentPresenter HorizontalAlignment="Stretch"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource ItemHoverBrush}"/>
+                                                            <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsSelected" Value="True">
+                                                            <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource ItemHoverBrush}"/>
+                                                            <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                    <TextBlock Text="{Binding Entry.CategoryIcon}" FontSize="11" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding Entry.CategoryTitle}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding Entry.Title}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                                <TextBlock Text="{Binding Entry.Description}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="1" Text="→" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
                         </StackPanel>
 
                         <!-- No Search Results Found Panel -->
@@ -2121,14 +2378,28 @@
         <!-- Bottom Action Buttons -->
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <TextBlock Grid.Column="0" x:Name="SettingsStatusText" Text="Ready." FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="0"
+                       x:Name="SettingsStatusText"
+                       Text="Ready."
+                       FontSize="12"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       VerticalAlignment="Center"
+                       Margin="0,0,12,0"
+                       TextTrimming="CharacterEllipsis"/>
 
-            <StackPanel Grid.Column="2" Orientation="Horizontal">
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="RevertSettingsBtn"
+                        Content="Revert"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Padding="14,6"
+                        Margin="0,0,8,0"
+                        IsEnabled="False"
+                        ToolTip="Revert all unsaved settings changes"
+                        Click="RevertSettingsBtn_Click"/>
                 <Button Content="Cancel" 
                         Style="{StaticResource SecondaryButtonStyle}" 
                         Padding="14,6" 
@@ -2138,6 +2409,8 @@
                         Content="Save Settings" 
                         Style="{StaticResource AccentButtonStyle}" 
                         Padding="16,6"
+                        IsEnabled="False"
+                        ToolTip="Save application settings (Ctrl+S)"
                         Click="SaveSettingsBtn_Click"/>
             </StackPanel>
         </Grid>
