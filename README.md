@@ -1,15 +1,14 @@
 # TriggerPoint ⚡
 
-![GitHub Downloads](https://img.shields.io/github/downloads/Rapscallion0/TriggerPoint/total)
-
 **Precision shortcuts. Instant menus. Zero bloat.**  
 *High-performance hotkey daemon, cursor menu launcher & dynamic snippet expander for Windows.*
 
 [![.NET](https://img.shields.io/badge/.NET-9.0--windows-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D6?logo=windows)](https://microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-v2.2.10-blue.svg)](https://github.com/Rapscallion0/TriggerPoint/releases/tag/v2.2.9)
+[![Version](https://img.shields.io/github/v/release/Rapscallion0/TriggerPoint?label=Version&color=blue)](https://github.com/Rapscallion0/TriggerPoint/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-937%20Passed%20(100%25)-brightgreen)]()
+[![Tests](https://img.shields.io/badge/Tests-937%20Passed%20(100%25)-brightgreen)](#)
+[![GitHub Downloads](https://img.shields.io/github/downloads/Rapscallion0/TriggerPoint/total?logo=github)](https://github.com/Rapscallion0/TriggerPoint/releases)
 
 ---
 
