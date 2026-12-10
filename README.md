@@ -1,6 +1,6 @@
 # TriggerPoint ⚡
 
-Downloads: ![GitHub Downloads](https://img.shields.io/github/downloads/Rapscallion0/TriggerPoint/total)
+![GitHub Downloads](https://img.shields.io/github/downloads/Rapscallion0/TriggerPoint/total)
 
 **Precision shortcuts. Instant menus. Zero bloat.**  
 *High-performance hotkey daemon, cursor menu launcher & dynamic snippet expander for Windows.*
