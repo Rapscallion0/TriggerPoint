@@ -123,16 +123,7 @@ public class TriggerTreeItemViewModel : INotifyPropertyChanged
         : Brushes.Transparent;
 
     public string Name => Item.Name;
-    public string IconSymbol => IsRecycleBinRoot ? "🗑" : Item.ActionType switch
-    {
-        ActionType.Folder => "📁",
-        ActionType.Snippet => "📝",
-        ActionType.Shell => "⚡",
-        ActionType.Workflow => "🔀",
-        ActionType.Macro => "🔴",
-        ActionType.Service => "⚙️",
-        _ => "▶"
-    };
+    public string IconSymbol => IsRecycleBinRoot ? "🗑" : ActionTypeVisuals.GetIconSymbol(Item.ActionType);
 
     public static bool ShowShortcuts { get; set; } = true;
 
@@ -220,17 +211,7 @@ public class TriggerTreeItemViewModel : INotifyPropertyChanged
             {
                 return Application.Current.TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray;
             }
-            string key = Item.ActionType switch
-            {
-                ActionType.Folder => "FolderBrush",
-                ActionType.Shell => "ShellBrush",
-                ActionType.Snippet => "SnippetBrush",
-                ActionType.Workflow => "WorkflowBrush",
-                ActionType.Macro => "ErrorBrush",
-                ActionType.Service => "AccentBrush",
-                _ => "TextSecondaryBrush"
-            };
-            return Application.Current.TryFindResource(key) as Brush ?? Brushes.Gray;
+            return ActionTypeVisuals.GetIconBrush(Item.ActionType);
         }
     }
 
@@ -382,6 +363,7 @@ public partial class SettingsWindow : Window
     private TriggerItem? _selectedItem;
     private TriggerItem? _originalItemSnapshot;
     private bool _isDataLoaded;
+    private readonly TaskCompletionSource<bool> _initialDataLoadedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _isUpdatingForm;
     private bool _isItemDirty;
     private Guid? _newUnsavedItemId;
@@ -1302,37 +1284,44 @@ public partial class SettingsWindow : Window
 
     private async Task LoadDataAsync()
     {
-        _items = (await _repository.LoadAsync()).ToList();
         try
         {
-            _recycledItems = (await _repository.LoadRecycleBinAsync()).ToList();
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning(ex, "Failed to load recycle bin items on startup.");
-            _recycledItems = [];
-        }
+            _items = (await _repository.LoadAsync()).ToList();
+            try
+            {
+                _recycledItems = (await _repository.LoadRecycleBinAsync()).ToList();
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning(ex, "Failed to load recycle bin items on startup.");
+                _recycledItems = [];
+            }
 
-        try
-        {
-            _appSettings = await _repository.LoadSettingsAsync();
+            try
+            {
+                _appSettings = await _repository.LoadSettingsAsync();
+            }
+            catch
+            {
+                _appSettings = new AppSettings();
+            }
+            TriggerTreeItemViewModel.ShowShortcuts = _appSettings.ShowShortcutsInTree;
+            UpdateToggleShortcutsButtonUi();
+            UpdateToggleDensityButtonUi();
+            UpdateToggleShowDisabledButtonUi();
+            UpdateSnippetAbbreviationCaseSensitiveLabel();
+            ThemeManager.ApplyTreeDensity(_appSettings.CompactTreeDensity);
+            ApplyWindowPlacement();
+            _isDataLoaded = true;
+            RegisterShortcuts();
+            RebuildTree();
+            UpdateSnoozeButtonUi();
+            UpdateElevationStatusUi();
         }
-        catch
+        finally
         {
-            _appSettings = new AppSettings();
+            _initialDataLoadedTcs.TrySetResult(true);
         }
-        TriggerTreeItemViewModel.ShowShortcuts = _appSettings.ShowShortcutsInTree;
-        UpdateToggleShortcutsButtonUi();
-        UpdateToggleDensityButtonUi();
-        UpdateToggleShowDisabledButtonUi();
-        UpdateSnippetAbbreviationCaseSensitiveLabel();
-        ThemeManager.ApplyTreeDensity(_appSettings.CompactTreeDensity);
-        ApplyWindowPlacement();
-        _isDataLoaded = true;
-        RegisterShortcuts();
-        RebuildTree();
-        UpdateSnoozeButtonUi();
-        UpdateElevationStatusUi();
     }
 
     private void RegisterShortcuts()
@@ -3689,18 +3678,48 @@ public partial class SettingsWindow : Window
 
     private async void ContextImportItem_Click(object sender, RoutedEventArgs e)
     {
+        var ofd = new OpenFileDialog
+        {
+            Title = "Import TriggerPoint Package or Backup",
+            Filter = "TriggerPoint Package (*.tppack;*.json)|*.tppack;*.json|TriggerPoint Package (*.tppack)|*.tppack|JSON Backup File (*.json)|*.json|All Files (*.*)|*.*",
+            DefaultExt = ".tppack"
+        };
+
+        if (ofd.ShowDialog(this) != true) return;
+
+        Guid? targetParentId = null;
+        if (_rightClickedTreeVm != null)
+        {
+            targetParentId = _rightClickedTreeVm.Item.ActionType == ActionType.Folder
+                ? _rightClickedTreeVm.Item.Id
+                : _rightClickedTreeVm.Item.ParentId;
+        }
+
+        await ImportPackageFromFileAsync(ofd.FileName, targetParentId);
+    }
+
+    public async Task ImportPackageFromFileAsync(string filePath, Guid? defaultTargetParentId = null)
+    {
         try
         {
-            var ofd = new OpenFileDialog
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             {
-                Title = "Import TriggerPoint Package or Backup",
-                Filter = "TriggerPoint Package (*.tppack;*.json)|*.tppack;*.json|TriggerPoint Package (*.tppack)|*.tppack|JSON Backup File (*.json)|*.json|All Files (*.*)|*.*",
-                DefaultExt = ".tppack"
-            };
+                ModernMessageDialog.ShowAlert(this, "Import Error", $"Package file not found:\n{filePath}", ModernDialogType.Error);
+                return;
+            }
 
-            if (ofd.ShowDialog(this) != true) return;
+            if (!_isDataLoaded)
+            {
+                await _initialDataLoadedTcs.Task;
+                if (!_isDataLoaded)
+                {
+                    await LoadDataAsync();
+                }
+            }
 
-            var package = await _repository.ReadPackageAsync(ofd.FileName);
+            if (!PromptSaveIfDirty()) return;
+
+            var package = await _repository.ReadPackageAsync(filePath);
             if (package == null)
             {
                 ModernMessageDialog.ShowAlert(this, "Import Error", "Failed to read backup package from the selected file.", ModernDialogType.Error);
@@ -3722,21 +3741,14 @@ public partial class SettingsWindow : Window
                 return;
             }
 
-            Guid? targetParentId = null;
-            if (_rightClickedTreeVm != null)
-            {
-                targetParentId = _rightClickedTreeVm.Item.ActionType == ActionType.Folder
-                    ? _rightClickedTreeVm.Item.Id
-                    : _rightClickedTreeVm.Item.ParentId;
-            }
-
-            var dlg = new ImportPackageDialog(package, _items, targetParentId)
+            var dlg = new ImportPackageDialog(package, _items, defaultTargetParentId)
             {
                 Owner = this
             };
 
             if (dlg.ShowDialog() == true && dlg.ImportedCount > 0)
             {
+                var previousIds = _items.Select(x => x.Id).ToHashSet();
                 CommitCurrentFormChanges();
                 _items.Clear();
                 _items.AddRange(dlg.FinalItems);
@@ -3746,19 +3758,19 @@ public partial class SettingsWindow : Window
                 await RebuildTreeAsync();
                 RefreshTreeConflictStates();
 
-                var firstImported = _items.LastOrDefault();
+                var firstImported = _items.FirstOrDefault(x => !previousIds.Contains(x.Id)) ?? _items.LastOrDefault();
                 if (firstImported != null)
                 {
                     SelectTreeItem(firstImported);
                     _ = RestoreTreeFocus(firstImported);
                 }
 
-                StatusText.Text = $"📥 Imported {dlg.ImportedCount} item(s) from '{Path.GetFileName(ofd.FileName)}'.";
+                StatusText.Text = $"📥 Imported {dlg.ImportedCount} item(s) from '{Path.GetFileName(filePath)}'.";
             }
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, "Failed to import package");
+            _logger.Error(ex, "Failed to import package from {FilePath}", filePath);
             ModernMessageDialog.ShowAlert(this, "Import Error", $"Failed to import package: {ex.Message}", ModernDialogType.Error);
         }
     }

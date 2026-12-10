@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using TriggerPoint.Core.Models;
+using TriggerPoint.UI.Theme;
 
 namespace TriggerPoint.UI.Views;
 
@@ -184,14 +185,7 @@ public class ActionPickerItemViewModel
     {
         Item = item;
         PathDisplay = pathDisplay;
-        IconSymbol = item.ActionType switch
-        {
-            ActionType.Folder => "📁",
-            ActionType.Workflow => "🧱",
-            ActionType.Shell => "⚡",
-            ActionType.Snippet => "📝",
-            _ => "🔹"
-        };
+        IconSymbol = ActionTypeVisuals.GetIconSymbol(item.ActionType);
         TypeBadgeText = item.ActionType switch
         {
             ActionType.Folder => item.PresentationMode == PresentationMode.Direct ? "Folder" : "Folder (Popup)",

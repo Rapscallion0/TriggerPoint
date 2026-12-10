@@ -1146,6 +1146,30 @@
                                                           ToolTip="Enables or disables right-click Windows Explorer integration for the current user"/>
                                             </Grid>
 
+                                            <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,10,0,10" SnapsToDevicePixels="True"/>
+
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="📦 .tppack Package File Association" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,2,8,2"/>
+                                                        <Border x:Name="TppackAssocStatusBadge" Padding="6,1" CornerRadius="4" Background="{DynamicResource BgTertiaryBrush}" VerticalAlignment="Center" Margin="0,2,0,2">
+                                                            <TextBlock x:Name="TppackAssocStatusText" Text="Disabled" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                        </Border>
+                                                    </WrapPanel>
+                                                    <TextBlock Text="Associate .tppack files with TriggerPoint so double-clicking a package opens the Import dialog directly"
+                                                               FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <CheckBox x:Name="EnableTppackAssociationCheck"
+                                                          Grid.Column="1"
+                                                          VerticalAlignment="Center"
+                                                          Click="EnableTppackAssociationCheck_Click"
+                                                          ToolTip="Associates .tppack files with TriggerPoint for the current user"/>
+                                            </Grid>
+
                                             <!-- Portable Mode Cleanup on Exit -->
                                             <CheckBox x:Name="CleanupHostIntegrationOnExitCheck"
                                                       Content="Clean up context menu and host integrations on exit"

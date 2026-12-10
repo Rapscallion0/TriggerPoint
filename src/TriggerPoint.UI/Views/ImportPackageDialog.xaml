@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Import TriggerPoint Package"
-        Width="820" Height="660"
+        Width="880" Height="660"
         WindowStartupLocation="CenterOwner"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -122,21 +122,20 @@
                     BorderBrush="{DynamicResource CardBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="6"
+                    ClipToBounds="True"
                     Margin="0,0,0,12">
                 <ListView x:Name="ReviewListView"
                           Background="Transparent"
+                          Foreground="{DynamicResource TextPrimaryBrush}"
                           BorderThickness="0"
-                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                            <Setter Property="Padding" Value="6,4"/>
-                            <Setter Property="Margin" Value="0,1"/>
-                        </Style>
-                    </ListView.ItemContainerStyle>
+                          ItemContainerStyle="{StaticResource ModernGridViewListViewItemStyle}"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                    <ListView.Resources>
+                        <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/>
+                    </ListView.Resources>
                     <ListView.View>
                         <GridView>
-                            <GridViewColumn Header="Status" Width="170">
+                            <GridViewColumn Header="Status" Width="155">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
                                         <Border Background="{Binding StatusBackgroundBrush}" 
@@ -155,7 +154,7 @@
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
 
-                            <GridViewColumn Header="Item Name" Width="210">
+                            <GridViewColumn Header="Item Name" Width="190">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -166,7 +165,7 @@
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
 
-                            <GridViewColumn Header="Type" Width="90">
+                            <GridViewColumn Header="Type" Width="75">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding ActionTypeText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
@@ -174,7 +173,7 @@
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
 
-                            <GridViewColumn Header="Trigger" Width="130">
+                            <GridViewColumn Header="Trigger" Width="170">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding TriggerText}" FontSize="11" FontFamily="{StaticResource CodeFont}" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
@@ -182,13 +181,16 @@
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
 
-                            <GridViewColumn Header="Resolution" Width="170">
+                            <GridViewColumn Header="Resolution" Width="185">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
                                         <ComboBox SelectedIndex="{Binding SelectedResolutionIndex, Mode=TwoWay}"
                                                   Style="{StaticResource ModernComboBoxStyle}"
+                                                  HorizontalAlignment="Stretch"
+                                                  MinWidth="0"
                                                   FontSize="11"
-                                                  Height="24"
+                                                  Height="28"
+                                                  Margin="0,0,4,0"
                                                   VerticalAlignment="Center"
                                                   SelectionChanged="ResolutionCombo_SelectionChanged">
                                             <ComboBoxItem Content="Keep Both (Rename)" Tag="KeepBoth"/>
@@ -225,7 +227,7 @@
                 <Button x:Name="ConfirmImportBtn"
                         Grid.Column="2"
                         Content="Import Items"
-                        Style="{StaticResource PrimaryAccentButtonStyle}"
+                        Style="{StaticResource AccentButtonStyle}"
                         Height="30" Padding="14,0"
                         Click="ConfirmImportBtn_Click"/>
             </Grid>

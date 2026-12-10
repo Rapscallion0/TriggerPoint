@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using Serilog;
@@ -120,12 +122,7 @@ public class SingleInstanceService : IDisposable
             {
                 try
                 {
-                    using var server = new NamedPipeServerStream(
-                        _pipeName,
-                        PipeDirection.In,
-                        NamedPipeServerStream.MaxAllowedServerInstances,
-                        PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous);
+                    using var server = CreateIpcServerStream();
 
                     await server.WaitForConnectionAsync(token).ConfigureAwait(false);
                     using var reader = new StreamReader(server);
@@ -147,6 +144,41 @@ public class SingleInstanceService : IDisposable
                 }
             }
         }, token);
+    }
+
+    private NamedPipeServerStream CreateIpcServerStream()
+    {
+        try
+        {
+            var currentUser = WindowsIdentity.GetCurrent().User;
+            if (currentUser != null)
+            {
+                var security = new PipeSecurity();
+                // Allow standard (non-elevated) secondary instances launched by Windows Explorer
+                // to connect to an elevated primary instance running under the same user account.
+                security.AddAccessRule(new PipeAccessRule(currentUser, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+                return NamedPipeServerStreamAcl.Create(
+                    _pipeName,
+                    PipeDirection.In,
+                    NamedPipeServerStream.MaxAllowedServerInstances,
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous,
+                    0,
+                    0,
+                    security);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Debug(ex, "Could not apply custom PipeSecurity ACL for IPC server; falling back to default pipe.");
+        }
+
+        return new NamedPipeServerStream(
+            _pipeName,
+            PipeDirection.In,
+            NamedPipeServerStream.MaxAllowedServerInstances,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous);
     }
 
     public void Dispose()

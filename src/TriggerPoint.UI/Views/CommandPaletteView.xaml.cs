@@ -472,15 +472,7 @@ public class PaletteItemViewModel
                 if (Item?.Id == CommandPaletteView.RestartAsStandardUserVirtualId) return "🔄";
                 return Item?.Id == App.OpenSettingsActionId ? "🎯" : "⚙️";
             }
-            return Item?.ActionType switch
-            {
-                ActionType.Folder => "📁",
-                ActionType.Snippet => "📝",
-                ActionType.Shell => "⚡",
-                ActionType.Workflow => "🔀",
-                ActionType.Service => "⚙️",
-                _ => "▶"
-            };
+            return Item != null ? ActionTypeVisuals.GetIconSymbol(Item.ActionType) : "▶";
         }
     }
 
@@ -491,16 +483,9 @@ public class PaletteItemViewModel
             if (IsClipboardItem) return Application.Current.TryFindResource("AccentBrush") as Brush ?? Brushes.CornflowerBlue;
             if (IsSystemAction) return Application.Current.TryFindResource("AccentBrush") as Brush ?? Brushes.CornflowerBlue;
             if (IsServiceItem && ServiceItem != null) return TypeForegroundBrush;
-            string key = Item?.ActionType switch
-            {
-                ActionType.Folder => "FolderBrush",
-                ActionType.Shell => "ShellBrush",
-                ActionType.Snippet => "SnippetBrush",
-                ActionType.Workflow => "WorkflowBrush",
-                ActionType.Service => "AccentBrush",
-                _ => "AccentBrush"
-            };
-            return Application.Current.TryFindResource(key) as Brush ?? Brushes.Gray;
+            return Item != null
+                ? ActionTypeVisuals.GetIconBrush(Item.ActionType)
+                : (Application.Current?.TryFindResource("AccentBrush") as Brush ?? Brushes.Gray);
         }
     }
 

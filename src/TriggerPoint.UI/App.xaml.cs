@@ -302,7 +302,8 @@ public partial class App : Application
 
         // 3. Single-Instance Scope & Early Autostart Duplicate Guard
         string? scope = pathsService.IsPortable ? SingleInstanceService.ComputeScopeHash(pathsService.BaseDataDirectory) : null;
-        bool hasActionPayload = TryExtractAddActionPath(startupArgs, out _);
+        bool hasActionPayload = TryExtractAddActionPath(startupArgs, out _) ||
+                                TryExtractImportPackagePath(startupArgs, out _);
 
         if (!hasActionPayload &&
             !isPostUpdate &&
@@ -377,7 +378,7 @@ public partial class App : Application
         {
             Log.Information("Secondary instance detected (Scope: {Scope}). Signaling primary instance and shutting down.", scope ?? "default");
             NativeMethods.AllowSetForegroundWindow(NativeMethods.ASFW_ANY);
-            await SingleInstanceService.SignalPrimaryInstanceAsync(string.Join(" ", startupArgs), scope);
+            await SingleInstanceService.SignalPrimaryInstanceAsync(BuildIpcPayload(startupArgs), scope);
             Shutdown();
             return;
         }
@@ -421,7 +422,7 @@ public partial class App : Application
         }
 
         // 4.1 Reconcile any orphaned registry entries from previous portable sessions or missing drives
-        ExplorerContextMenuHelper.ReconcileOrphanedRegistrations();
+        ExplorerContextMenuHelper.ReconcileOrphanedRegistrations(isPortable: pathsService.IsPortable);
 
         // 4.2 Proactively listen for USB drive ejection/removal to scrub host registry
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += (ref System.Windows.Interop.MSG msg, ref bool handled) =>
@@ -629,7 +630,11 @@ public partial class App : Application
             restartAsStandardUserAction: () => Dispatcher.Invoke(() => RestartApplication(asAdmin: false, forceUnelevated: true)),
             restartAppAction: () => Dispatcher.Invoke(() => RestartApplication(asAdmin: false)));
 
-        if (TryExtractAddActionPath(startupArgs, out var addPath))
+        if (TryExtractImportPackagePath(startupArgs, out var importPath))
+        {
+            ShowSettingsWindowAndImportPackage(importPath);
+        }
+        else if (TryExtractAddActionPath(startupArgs, out var addPath))
         {
             ShowSettingsWindowAndCreateActionForPath(addPath);
         }
@@ -1159,6 +1164,15 @@ public partial class App : Application
         _settingsWindow?.CreateAndEditShellActionForPath(path);
     }
 
+    public void ShowSettingsWindowAndImportPackage(string filePath)
+    {
+        ShowSettingsWindow();
+        if (_settingsWindow != null)
+        {
+            _ = _settingsWindow.ImportPackageFromFileAsync(filePath);
+        }
+    }
+
     private void EnsureSettingsWindowCreated()
     {
         if (_settingsWindow != null || _serviceProvider == null || _repository == null || _shortcutListener == null || _executor == null || _logManagerService == null)
@@ -1453,6 +1467,12 @@ public partial class App : Application
         Dispatcher.Invoke(() =>
         {
             Log.Information("Secondary instance signaled message: '{Message}'", message);
+            if (TryExtractImportPackagePath(message, out var importPath))
+            {
+                ShowSettingsWindowAndImportPackage(importPath);
+                return;
+            }
+
             if (TryExtractAddActionPath(message, out var addPath))
             {
                 ShowSettingsWindowAndCreateActionForPath(addPath);
@@ -1464,6 +1484,101 @@ public partial class App : Application
                 ShowSettingsWindow();
             }
         });
+    }
+
+    internal static string BuildIpcPayload(string[] startupArgs)
+    {
+        if (startupArgs == null || startupArgs.Length == 0) return string.Empty;
+
+        if (TryExtractImportPackagePath(startupArgs, out var importPath))
+        {
+            return $"--import-package \"{importPath}\"";
+        }
+
+        if (TryExtractAddActionPath(startupArgs, out var addPath))
+        {
+            return $"--add-action \"{addPath}\"";
+        }
+
+        return string.Join(" ", startupArgs);
+    }
+
+    internal static bool TryExtractImportPackagePath(string[] args, out string path)
+    {
+        path = string.Empty;
+        if (args == null || args.Length == 0) return false;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            if (arg.Equals(FileAssociationHelper.ImportPackageArgPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 < args.Length)
+                {
+                    string candidate = args[i + 1].Trim().Trim('"');
+                    if (!string.IsNullOrWhiteSpace(candidate))
+                    {
+                        path = candidate;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            if (arg.Equals("--add-action", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--data-dir", StringComparison.OrdinalIgnoreCase))
+            {
+                i++; // Skip the value belonging to --add-action / --data-dir
+                continue;
+            }
+
+            if (arg.StartsWith("--", StringComparison.Ordinal) || arg.StartsWith("-", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string trimmed = arg.Trim().Trim('"');
+            if (trimmed.EndsWith(FileAssociationHelper.PackageExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                path = trimmed;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool TryExtractImportPackagePath(string rawMessage, out string path)
+    {
+        path = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawMessage)) return false;
+
+        string trimmed = rawMessage.Trim();
+        if (trimmed.StartsWith(FileAssociationHelper.ImportPackageArgPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            string rest = trimmed[FileAssociationHelper.ImportPackageArgPrefix.Length..].Trim().Trim('"');
+            if (!string.IsNullOrWhiteSpace(rest))
+            {
+                path = rest;
+                return true;
+            }
+            return false;
+        }
+
+        if (trimmed.StartsWith("--add-action", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string unquoted = trimmed.Trim('"');
+        if (!unquoted.StartsWith("-", StringComparison.Ordinal) &&
+            unquoted.EndsWith(FileAssociationHelper.PackageExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            path = unquoted;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool TryExtractAddActionPath(string[] args, out string path)
@@ -1512,13 +1627,26 @@ public partial class App : Application
 
             var currentArgs = Environment.GetCommandLineArgs();
             var forwardArgsList = new List<string>();
-            if (currentArgs.Length > 1)
+            for (int i = 1; i < currentArgs.Length; i++)
             {
-                forwardArgsList.AddRange(currentArgs.Skip(1).Where(a =>
-                    !a.StartsWith("--add-action", StringComparison.OrdinalIgnoreCase) &&
-                    !a.Equals("--post-update", StringComparison.OrdinalIgnoreCase) &&
-                    !a.Equals("--no-self-elevate", StringComparison.OrdinalIgnoreCase)
-                ));
+                string a = currentArgs[i];
+                if (a.Equals("--add-action", StringComparison.OrdinalIgnoreCase) ||
+                    a.Equals(FileAssociationHelper.ImportPackageArgPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    i++; // Skip the path argument belonging to this one-shot switch
+                    continue;
+                }
+
+                if (a.StartsWith("--add-action", StringComparison.OrdinalIgnoreCase) ||
+                    a.StartsWith(FileAssociationHelper.ImportPackageArgPrefix, StringComparison.OrdinalIgnoreCase) ||
+                    a.Equals("--post-update", StringComparison.OrdinalIgnoreCase) ||
+                    a.Equals("--no-self-elevate", StringComparison.OrdinalIgnoreCase) ||
+                    a.Trim().Trim('"').EndsWith(FileAssociationHelper.PackageExtension, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                forwardArgsList.Add(a);
             }
 
             if (forceUnelevated)

@@ -112,6 +112,8 @@ public static class ExplorerContextMenuHelper
         {
             Logger.Debug(ex, "Context menu reconciliation encountered an error.");
         }
+
+        FileAssociationHelper.ReconcileOrphanedRegistrations(currentExePath, isPortable);
     }
 
     public static bool Unregister()
@@ -136,7 +138,9 @@ public static class ExplorerContextMenuHelper
 
     public static bool UnregisterPortableIntegrations()
     {
-        return Unregister();
+        bool menuResult = Unregister();
+        bool assocResult = FileAssociationHelper.UnregisterPortableIntegrations();
+        return menuResult && assocResult;
     }
 
     private static void RegisterKey(string subKeyPath, string exePath, string commandString, bool isPortable = false)

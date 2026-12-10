@@ -9,6 +9,7 @@ using System.Windows.Media;
 using Microsoft.Win32;
 using TriggerPoint.Core.Contracts;
 using TriggerPoint.Core.Models;
+using TriggerPoint.UI.Theme;
 
 namespace TriggerPoint.UI.Views;
 
@@ -50,25 +51,9 @@ public sealed class ExportTreeItemViewModel : INotifyPropertyChanged
         }
     }
 
-    public string IconSymbol => Item.ActionType switch
-    {
-        ActionType.Folder => "📁",
-        ActionType.Snippet => "⚡",
-        ActionType.Workflow => "⚡",
-        ActionType.Macro => "🔴",
-        ActionType.Service => "⚙",
-        _ => "▶"
-    };
+    public string IconSymbol => ActionTypeVisuals.GetIconSymbol(Item.ActionType);
 
-    public Brush IconBrush => Item.ActionType switch
-    {
-        ActionType.Folder => Application.Current.TryFindResource("FolderBrush") as Brush ?? Brushes.Goldenrod,
-        ActionType.Snippet => Application.Current.TryFindResource("AccentBrush") as Brush ?? Brushes.DodgerBlue,
-        ActionType.Workflow => Application.Current.TryFindResource("AccentBrush") as Brush ?? Brushes.DodgerBlue,
-        ActionType.Macro => Brushes.Crimson,
-        ActionType.Service => Brushes.DarkOrange,
-        _ => Application.Current.TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray
-    };
+    public Brush IconBrush => ActionTypeVisuals.GetIconBrush(Item.ActionType);
 
     public string DetailsText => Item.ActionType switch
     {
@@ -116,8 +101,19 @@ public partial class ExportPackageDialog : Window
 
     private void BuildTree(IEnumerable<TriggerItem> allItems, TriggerItem? scopeItem)
     {
+        var (roots, allNodes) = BuildOrderedTree(allItems, scopeItem);
+        _rootNodes.AddRange(roots);
+        _allNodes.AddRange(allNodes);
+    }
+
+    internal static (List<ExportTreeItemViewModel> Roots, List<ExportTreeItemViewModel> AllNodes) BuildOrderedTree(
+        IEnumerable<TriggerItem> allItems,
+        TriggerItem? scopeItem)
+    {
         var itemsList = allItems.ToList();
         var lookup = new Dictionary<Guid, ExportTreeItemViewModel>();
+        var roots = new List<ExportTreeItemViewModel>();
+        var allNodes = new List<ExportTreeItemViewModel>();
 
         // If a specific folder or action was chosen as the scope, limit or pre-select it
         List<TriggerItem> targetSet;
@@ -139,14 +135,15 @@ public partial class ExportPackageDialog : Window
             targetSet = itemsList;
         }
 
-        foreach (var item in targetSet)
+        // Order all target items by OrderIndex to match the main application's RebuildTree sequence
+        foreach (var item in targetSet.OrderBy(x => x.OrderIndex))
         {
             var vm = new ExportTreeItemViewModel(item);
             lookup[item.Id] = vm;
-            _allNodes.Add(vm);
+            allNodes.Add(vm);
         }
 
-        foreach (var vm in _allNodes)
+        foreach (var vm in allNodes)
         {
             if (vm.Item.ParentId.HasValue && lookup.TryGetValue(vm.Item.ParentId.Value, out var parentVm))
             {
@@ -155,9 +152,35 @@ public partial class ExportPackageDialog : Window
             }
             else
             {
-                _rootNodes.Add(vm);
+                roots.Add(vm);
             }
         }
+
+        return (roots, allNodes);
+    }
+
+    internal static List<ExportTreeItemViewModel> CollectSelectedInTreeOrder(IEnumerable<ExportTreeItemViewModel> roots)
+    {
+        var selected = new List<ExportTreeItemViewModel>();
+
+        void Traverse(IEnumerable<ExportTreeItemViewModel> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                if (node.IsChecked)
+                {
+                    selected.Add(node);
+                }
+
+                if (node.Children.Count > 0)
+                {
+                    Traverse(node.Children);
+                }
+            }
+        }
+
+        Traverse(roots);
+        return selected;
     }
 
     private static HashSet<Guid> GetDescendantIds(Guid parentId, List<TriggerItem> items)
@@ -251,7 +274,7 @@ public partial class ExportPackageDialog : Window
 
     private async void ExportBtn_Click(object sender, RoutedEventArgs e)
     {
-        var selectedNodes = _allNodes.Where(x => x.IsChecked).ToList();
+        var selectedNodes = CollectSelectedInTreeOrder(_rootNodes);
         if (selectedNodes.Count == 0) return;
 
         string scopeName = string.IsNullOrWhiteSpace(PackageScopeBox.Text)

@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using TriggerPoint.Core.Models;
+using TriggerPoint.UI.Theme;
 
 namespace TriggerPoint.UI.Views;
 
@@ -27,25 +28,9 @@ public sealed class ImportReviewItemViewModel : INotifyPropertyChanged
     public ActionType ActionType => IncomingItem.ActionType;
     public string ActionTypeText => IncomingItem.ActionType.ToString();
 
-    public string IconSymbol => IncomingItem.ActionType switch
-    {
-        ActionType.Folder => "📁",
-        ActionType.Snippet => "⚡",
-        ActionType.Workflow => "⚡",
-        ActionType.Macro => "🔴",
-        ActionType.Service => "⚙",
-        _ => "▶"
-    };
+    public string IconSymbol => ActionTypeVisuals.GetIconSymbol(IncomingItem.ActionType);
 
-    public Brush IconBrush => IncomingItem.ActionType switch
-    {
-        ActionType.Folder => Application.Current.TryFindResource("FolderBrush") as Brush ?? Brushes.Goldenrod,
-        ActionType.Snippet => Application.Current.TryFindResource("AccentBrush") as Brush ?? Brushes.DodgerBlue,
-        ActionType.Workflow => Application.Current.TryFindResource("AccentBrush") as Brush ?? Brushes.DodgerBlue,
-        ActionType.Macro => Brushes.Crimson,
-        ActionType.Service => Brushes.DarkOrange,
-        _ => Application.Current.TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray
-    };
+    public Brush IconBrush => ActionTypeVisuals.GetIconBrush(IncomingItem.ActionType);
 
     public string TriggerText
     {
@@ -200,6 +185,38 @@ public partial class ImportPackageDialog : Window
         }
     }
 
+    internal static List<TriggerItem> OrderItemsHierarchically(IEnumerable<TriggerItem> items)
+    {
+        var list = items.ToList();
+        var ids = list.Select(x => x.Id).ToHashSet();
+        var visited = new HashSet<Guid>();
+        var ordered = new List<TriggerItem>(list.Count);
+
+        void Visit(TriggerItem item)
+        {
+            if (!visited.Add(item.Id)) return;
+            ordered.Add(item);
+
+            foreach (var child in list.Where(x => x.ParentId == item.Id).OrderBy(x => x.OrderIndex))
+            {
+                Visit(child);
+            }
+        }
+
+        foreach (var root in list.Where(x => !x.ParentId.HasValue || !ids.Contains(x.ParentId.Value)).OrderBy(x => x.OrderIndex))
+        {
+            Visit(root);
+        }
+
+        // Guard against unexpected parent cycles
+        foreach (var remaining in list.OrderBy(x => x.OrderIndex))
+        {
+            Visit(remaining);
+        }
+
+        return ordered;
+    }
+
     private void AnalyzeConflicts()
     {
         _reviewItems.Clear();
@@ -208,7 +225,7 @@ public partial class ImportPackageDialog : Window
 
         int conflictCount = 0;
 
-        foreach (var incoming in _package.Items)
+        foreach (var incoming in OrderItemsHierarchically(_package.Items))
         {
             var vm = new ImportReviewItemViewModel(incoming);
 

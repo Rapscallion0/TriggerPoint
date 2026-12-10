@@ -103,6 +103,7 @@ public class AppSettings
     public ToastMonitorPlacement ToastPlacement { get; set; } = ToastMonitorPlacement.PrimaryMonitor;
     public bool ValidateShortcutsOnStartup { get; set; } = true;
     public bool EnableExplorerContextMenu { get; set; } = false;
+    public bool EnableTppackFileAssociation { get; set; } = true;
     public bool CleanupHostIntegrationOnExit { get; set; } = true;
     public int LogSplitThresholdMb { get; set; } = 100;
     public bool IsRecycleBinExpanded { get; set; } = false;

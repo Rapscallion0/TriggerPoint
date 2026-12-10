@@ -93,6 +93,11 @@
                           Background="Transparent"
                           BorderThickness="0"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                    <TreeView.ItemContainerStyle>
+                        <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
+                            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+                        </Style>
+                    </TreeView.ItemContainerStyle>
                     <TreeView.ItemTemplate>
                         <HierarchicalDataTemplate ItemsSource="{Binding Children}">
                             <StackPanel Orientation="Horizontal" Margin="2,3">
@@ -178,7 +183,7 @@
                 <Button x:Name="ExportBtn"
                         Grid.Column="2"
                         Content="Export Package..."
-                        Style="{StaticResource PrimaryAccentButtonStyle}"
+                        Style="{StaticResource AccentButtonStyle}"
                         Height="30" Padding="14,0"
                         Click="ExportBtn_Click"/>
             </Grid>

@@ -33,6 +33,7 @@ public partial class ApplicationSettingsWindow : Window
     private AppSettings _currentSettings = new();
     private List<TriggerItem> _allItems = [];
     private bool _savedExplorerMenuEnabled;
+    private bool _savedTppackAssociationEnabled;
     private ThemePreference _initialTheme;
     private AccentColorChoice _initialAccent;
     private string? _initialCustomHex;
@@ -353,12 +354,18 @@ public partial class ApplicationSettingsWindow : Window
             ValidateOnStartupCheck.IsChecked = settings.ValidateShortcutsOnStartup;
             ConfirmRevertChangesCheck.IsChecked = settings.ConfirmRevertChanges;
 
-            // Populate Explorer Context Menu
+            // Populate Explorer Context Menu & .tppack File Association
             _savedExplorerMenuEnabled = ExplorerContextMenuHelper.IsRegistered();
             EnableExplorerMenuCheck.IsChecked = useLiveStartupState
                 ? _savedExplorerMenuEnabled
                 : settings.EnableExplorerContextMenu;
             UpdateExplorerMenuStatusBadge();
+
+            _savedTppackAssociationEnabled = FileAssociationHelper.IsRegistered();
+            EnableTppackAssociationCheck.IsChecked = useLiveStartupState
+                ? _savedTppackAssociationEnabled
+                : settings.EnableTppackFileAssociation;
+            UpdateTppackAssociationStatusBadge();
 
             // Populate Global Shortcuts
             OpenSettingsHotkeyRecorder.Binding = settings.OpenSettingsHotkey;
@@ -611,6 +618,7 @@ public partial class ApplicationSettingsWindow : Window
         result.ValidateShortcutsOnStartup = ValidateOnStartupCheck.IsChecked == true;
         result.ConfirmRevertChanges = ConfirmRevertChangesCheck.IsChecked == true;
         result.EnableExplorerContextMenu = EnableExplorerMenuCheck.IsChecked == true;
+        result.EnableTppackFileAssociation = EnableTppackAssociationCheck.IsChecked == true;
         result.CleanupHostIntegrationOnExit = CleanupHostIntegrationOnExitCheck.IsChecked == true;
 
         result.OpenSettingsHotkey = OpenSettingsHotkeyRecorder.Binding;
@@ -1201,6 +1209,21 @@ public partial class ApplicationSettingsWindow : Window
             _savedExplorerMenuEnabled = ExplorerContextMenuHelper.IsRegistered();
             UpdateExplorerMenuStatusBadge();
 
+            bool enableTppackAssoc = _currentSettings.EnableTppackFileAssociation;
+            if (enableTppackAssoc != _savedTppackAssociationEnabled)
+            {
+                if (enableTppackAssoc)
+                {
+                    FileAssociationHelper.Register(isPortable: _pathsService?.IsPortable ?? false);
+                }
+                else
+                {
+                    FileAssociationHelper.Unregister();
+                }
+                _savedTppackAssociationEnabled = FileAssociationHelper.IsRegistered();
+                UpdateTppackAssociationStatusBadge();
+            }
+
             // 1. Persist to appsettings.json
             await _repository.SaveSettingsAsync(_currentSettings);
             (Application.Current as App)?.UpdateCachedSettings(_currentSettings);
@@ -1285,31 +1308,43 @@ public partial class ApplicationSettingsWindow : Window
         UpdateDirtyState();
     }
 
-    private void UpdateExplorerMenuStatusBadge()
+    private void EnableTppackAssociationCheck_Click(object sender, RoutedEventArgs e)
     {
-        if (ExplorerMenuStatusText == null || ExplorerMenuStatusBadge == null) return;
-        bool isChecked = EnableExplorerMenuCheck.IsChecked == true;
+        UpdateTppackAssociationStatusBadge();
+        UpdateDirtyState();
+    }
 
-        if (isChecked == _savedExplorerMenuEnabled)
+    private void UpdateExplorerMenuStatusBadge() =>
+        UpdateShellRegistrationBadge(EnableExplorerMenuCheck, _savedExplorerMenuEnabled, ExplorerMenuStatusBadge, ExplorerMenuStatusText);
+
+    private void UpdateTppackAssociationStatusBadge() =>
+        UpdateShellRegistrationBadge(EnableTppackAssociationCheck, _savedTppackAssociationEnabled, TppackAssocStatusBadge, TppackAssocStatusText);
+
+    private void UpdateShellRegistrationBadge(CheckBox? checkBox, bool savedState, Border? badge, TextBlock? statusText)
+    {
+        if (checkBox == null || badge == null || statusText == null) return;
+        bool isChecked = checkBox.IsChecked == true;
+
+        if (isChecked == savedState)
         {
-            if (_savedExplorerMenuEnabled)
+            if (savedState)
             {
-                ExplorerMenuStatusText.Text = "Enabled";
-                ExplorerMenuStatusBadge.Background = (System.Windows.Media.Brush)FindResource("SuccessSubtleBrush");
-                ExplorerMenuStatusText.Foreground = (System.Windows.Media.Brush)FindResource("SuccessBrush");
+                statusText.Text = "Enabled";
+                badge.Background = (System.Windows.Media.Brush)FindResource("SuccessSubtleBrush");
+                statusText.Foreground = (System.Windows.Media.Brush)FindResource("SuccessBrush");
             }
             else
             {
-                ExplorerMenuStatusText.Text = "Disabled";
-                ExplorerMenuStatusBadge.Background = (System.Windows.Media.Brush)FindResource("ErrorSubtleBrush");
-                ExplorerMenuStatusText.Foreground = (System.Windows.Media.Brush)FindResource("ErrorBrush");
+                statusText.Text = "Disabled";
+                badge.Background = (System.Windows.Media.Brush)FindResource("ErrorSubtleBrush");
+                statusText.Foreground = (System.Windows.Media.Brush)FindResource("ErrorBrush");
             }
         }
         else
         {
-            ExplorerMenuStatusText.Text = isChecked ? "Enable after save" : "Disable after save";
-            ExplorerMenuStatusBadge.Background = (System.Windows.Media.Brush)FindResource("WarningSubtleBrush");
-            ExplorerMenuStatusText.Foreground = (System.Windows.Media.Brush)FindResource("WarningBrush");
+            statusText.Text = isChecked ? "Enable after save" : "Disable after save";
+            badge.Background = (System.Windows.Media.Brush)FindResource("WarningSubtleBrush");
+            statusText.Foreground = (System.Windows.Media.Brush)FindResource("WarningBrush");
         }
     }
 
